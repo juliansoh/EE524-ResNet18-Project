@@ -30,12 +30,17 @@ python ../tools/check.py --pack PACK --out out/dev --set dev                    
 `--conv direct|im2col` selects the starter's two conv paths. Add your own mode in `executor.cu` (`ConvMode`) and tell the
 grader to use it with `submit.py --engine-args "--conv yourmode"`.
 
+The T1 GPU path (`--conv im2col`) retains explicit im2col and replaces the naive GEMM with shared-memory tiling:
+8 output rows by 32 channels, with 32-element K tiles and padded weight tiles to avoid bank conflicts.
+Bias, residual addition and ReLU remain fused. The original naive GEMM and launch are retained as comments.
+CPU emulation uses direct convolution for this mode because the emulator cannot simulate shared memory or barriers.
+
 ## Where things are
 
 | file | role | replace it? |
 |---|---|---|
 | `src/kernels/conv_direct.cu` | direct conv + fused epilogue, one thread per output | yes: this is the project |
-| `src/kernels/conv_im2col.cu` | im2col + MMULT-v0 GEMM + epilogue | yes: your tiled GEMM goes here first |
+| `src/kernels/conv_im2col.cu` | im2col + T1 shared-memory-tiled GEMM + epilogue | yes: tune the tiled GEMM here |
 | `src/kernels/pool.cu`, `fc_topk.cu`, `normalize.cu` | the remaining ops | yes, when they show up in the profile |
 | `include/kernels.h` | parameter structs, `to_f32`/`from_f32<T>`, `launch_*` declarations | keep the launcher signatures |
 | `src/executor.cu` | buffers, batching loop, timing, outputs | only to fuse ops or re-plan buffers |

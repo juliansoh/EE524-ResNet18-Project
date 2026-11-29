@@ -2,13 +2,16 @@
   "OutputFoldersPerTargetSystem": {
     "Local Machine": [
       "out\\build\\x64-Debug",
-      "out\\install\\x64-Debug"
+      "out\\install\\x64-Debug",
+      "out\\build\\x64-Release",
+      "out\\install\\x64-Release"
     ]
   },
   "ExpandedNodes": [
     "",
-    "\\src"
+    "\\src",
+    "\\src\\kernels"
   ],
-  "SelectedNode": "\\src\\manifest.cpp",
+  "SelectedNode": "\\CMakeLists.txt",
   "PreviewInSolutionExplorer": false
 }

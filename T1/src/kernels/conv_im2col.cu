@@ -44,7 +44,7 @@ __global__ void gemm_naive_epilogue_kernel(long long M, int N, long long Kdim, c
 #ifndef CPU_EMULATION
 // One block produces 8 rows x 32 channels; each warp owns one output row.
 // K tiles are 32 wide, so each warp loads contiguous values from A or W.
-constexpr int kTileM = 8;
+constexpr int kTileM = 8;  //Changed this to 16 and 4 respectively and performance reduced in both instances. So keeping this as 8.
 constexpr int kTileN = 32;
 constexpr int kTileK = 32;
 

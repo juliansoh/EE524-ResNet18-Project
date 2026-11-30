@@ -36,7 +36,7 @@
               "RelativeDocumentMoniker": "src\\kernels\\conv_im2col.cu",
               "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\kernels\\conv_im2col.cu",
               "RelativeToolTip": "src\\kernels\\conv_im2col.cu",
-              "ViewState": "AgIAACcAAAAAAAAAAAAAAE0AAAAYAAAAAAAAAA==",
+              "ViewState": "AgIAABUAAAAAAAAAAAAgwC4AAABwAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
               "WhenOpened": "2026-11-29T22:11:14.878Z",
               "EditorCaption": ""
@@ -51,8 +51,7 @@
               "RelativeToolTip": "src\\manifest.cpp",
               "ViewState": "AgIAAAAAAAAAAAAAAAAAAAcAAAAAAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000677|",
-              "WhenOpened": "2026-11-25T03:44:08.553Z",
-              "EditorCaption": ""
+              "WhenOpened": "2026-11-25T03:44:08.553Z"
             },
             {
               "$type": "Document",

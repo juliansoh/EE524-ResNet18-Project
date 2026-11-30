@@ -1,15 +1,15 @@
 {
- "batch": 8,
+ "batch": 32,
  "conv_mode": "im2col",
  "device": "Tesla T4",
  "emulation": false,
  "images": 8,
- "images_per_s": 0.04411142615170023,
+ "images_per_s": 0.050548535528956356,
  "iter_ms": [
-  181358.90625
+  158263.734375
  ],
  "iters": 1,
- "median_ms": 181358.90625,
+ "median_ms": 158263.734375,
  "precision": "fp32",
  "warmup": 0
 }

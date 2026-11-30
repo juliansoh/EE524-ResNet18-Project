@@ -32,8 +32,15 @@ grader to use it with `submit.py --engine-args "--conv yourmode"`.
 
 The T1 GPU path (`--conv im2col`) retains explicit im2col and replaces the naive GEMM with shared-memory tiling:
 8 output rows by 32 channels, with 32-element K tiles and padded weight tiles to avoid bank conflicts.
+An experiment increased the K tile width from 32 to 64 and changed the A-tile load so each lane loaded both
+32-column halves. On the T4 dev set at batch 32 (one warm-up, five timed passes), it passed the debug-layer
+and dev checks but measured 186.0 images/s versus 191.9 images/s for the 32-wide baseline measured immediately
+beforehand. The 64-wide width and A-tile load remain commented in the kernel for comparison.
+For channel counts divisible by 32, im2col assigns one warp per output pixel to reuse coordinate calculations
+and copy contiguous channels; the original elementwise kernel handles the three-channel stem and other shapes.
 Bias, residual addition and ReLU remain fused. The original naive GEMM and launch are retained as comments.
 CPU emulation uses direct convolution for this mode because the emulator cannot simulate shared memory or barriers.
+The current tiled GEMM's grid-y limit restricts the 224x224 stem to a maximum batch of 41 on the T4.
 
 ## Where things are
 

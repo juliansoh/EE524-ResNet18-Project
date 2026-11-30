@@ -1,7 +1,9 @@
-E:\Dev\EE524-ResNet18-Project\T1>python tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\dev --set dev --engine out\build\x64-Release\engine.exe --batch 32 --iters 3 --warmup 1
-running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out out\dev --precision fp32 --iters 3 --warmup 1 --batch 32
-Tesla T4 | fp32 | conv=direct | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | median 27015.88 ms | 18.5 images/s
-wrote out\dev/logits.bin, out\dev/top5.bin, out\dev/timing.json
+T1 shared-memory-tiled GEMM (8x32) and warp-per-pixel im2col, run with --conv im2col.
+
+E:\Dev\EE524-ResNet18-Project\T1>python -u tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out "C:\Users\juliansoh\AppData\Local\Microsoft\VisualStudio\CopilotCli\session-state\8be944e2-b608-4a61-acb2-499d38eeda6c\files\t1-transcript-dev" --set dev --engine out\build\x64-Release\engine.exe --conv im2col --batch 32 --iters 3 --warmup 1
+running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out C:\Users\juliansoh\AppData\Local\Microsoft\VisualStudio\CopilotCli\session-state\8be944e2-b608-4a61-acb2-499d38eeda6c\files\t1-transcript-dev --precision fp32 --iters 3 --warmup 1 --conv im2col --batch 32
+Tesla T4 | fp32 | conv=im2col | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | median 2649.97 ms | 188.7 images/s
+wrote C:\Users\juliansoh\AppData\Local\Microsoft\VisualStudio\CopilotCli\session-state\8be944e2-b608-4a61-acb2-499d38eeda6c\files\t1-transcript-dev/logits.bin, C:\Users\juliansoh\AppData\Local\Microsoft\VisualStudio\CopilotCli\session-state\8be944e2-b608-4a61-acb2-499d38eeda6c\files\t1-transcript-dev/top5.bin, C:\Users\juliansoh\AppData\Local\Microsoft\VisualStudio\CopilotCli\session-state\8be944e2-b608-4a61-acb2-499d38eeda6c\files\t1-transcript-dev/timing.json
 
 end-to-end check on set 'dev' (500 images)
   top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
@@ -9,7 +11,7 @@ end-to-end check on set 'dev' (500 images)
   top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
   top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
   top5.bin consistent with own logits    : 100.00% of rows  PASS
-  timing.json                            : 18.5 images/s, median 27015.88 ms, batch 32, fp32, Tesla T4
+  timing.json                            : 188.7 images/s, median 2649.97 ms, batch 32, fp32, Tesla T4
   RESULT: PASS
 
 OVERALL: PASS

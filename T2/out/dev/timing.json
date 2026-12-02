@@ -1,0 +1,15 @@
+{
+ "batch": 32,
+ "conv_mode": "igemm",
+ "device": "Tesla T4",
+ "emulation": false,
+ "images": 500,
+ "images_per_s": 2.6516037894069755,
+ "iter_ms": [
+  188565.125
+ ],
+ "iters": 1,
+ "median_ms": 188565.125,
+ "precision": "fp32",
+ "warmup": 0
+}

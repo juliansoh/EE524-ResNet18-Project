@@ -1,7 +1,10 @@
 
+
+E:\Dev\EE524-ResNet18-Project\T1>runcheckpy
+
 E:\Dev\EE524-ResNet18-Project\T1>python tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\dev --set dev --engine out\build\x64-Release\engine.exe --batch 32 --iters 3 --warmup 1 --conv im2col-naive
 running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out out\dev --precision fp32 --iters 3 --warmup 1 --conv im2col-naive --batch 32
-Tesla T4 | fp32 | conv=im2col-naive | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | median 28828.35 ms | 17.3 images/s
+Tesla T4 | fp32 | conv=im2col-naive | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | GPU median 28907.56 ms | host median 28905.64 ms | 17.3 images/s
 wrote out\dev/logits.bin, out\dev/top5.bin, out\dev/timing.json
 
 end-to-end check on set 'dev' (500 images)
@@ -10,45 +13,45 @@ end-to-end check on set 'dev' (500 images)
   top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
   top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
   top5.bin consistent with own logits    : 100.00% of rows  PASS
-  timing.json                            : 17.3 images/s, median 28828.35 ms, batch 32, fp32, Tesla T4
-  RESULT: PASS
-
-OVERALL: PASS
-
-E:\Dev\EE524-ResNet18-Project\T1>runcheckpy
-
-E:\Dev\EE524-ResNet18-Project\T1>python tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\dev --set dev --engine out\build\x64-Release\engine.exe --batch 32 --iters 3 --warmup 1 --conv im2col-tiled
-running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out out\dev --precision fp32 --iters 3 --warmup 1 --conv im2col-tiled --batch 32
-Tesla T4 | fp32 | conv=im2col-tiled | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | median 2816.21 ms | 177.5 images/s
-wrote out\dev/logits.bin, out\dev/top5.bin, out\dev/timing.json
-
-end-to-end check on set 'dev' (500 images)
-  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
-  logit error vs reference               : max 3.433e-05, mean 2.595e-06  finite: PASS
-  top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
-  top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
-  top5.bin consistent with own logits    : 100.00% of rows  PASS
-  timing.json                            : 177.5 images/s, median 2816.21 ms, batch 32, fp32, Tesla T4
-  RESULT: PASS
-
-OVERALL: PASS
-
-E:\Dev\EE524-ResNet18-Project\T1>runcheckpy
-
-E:\Dev\EE524-ResNet18-Project\T1>python tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\dev --set dev --engine out\build\x64-Release\engine.exe --batch 32 --iters 3 --warmup 1 --conv im2col
-running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out out\dev --precision fp32 --iters 3 --warmup 1 --conv im2col --batch 32
-Tesla T4 | fp32 | conv=im2col | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | median 2579.55 ms | 193.8 images/s
-wrote out\dev/logits.bin, out\dev/top5.bin, out\dev/timing.json
-
-end-to-end check on set 'dev' (500 images)
-  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
-  logit error vs reference               : max 3.433e-05, mean 2.595e-06  finite: PASS
-  top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
-  top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
-  top5.bin consistent with own logits    : 100.00% of rows  PASS
-  timing.json                            : 193.8 images/s, median 2579.55 ms, batch 32, fp32, Tesla T4
+  timing.json                            : 17.3 images/s, median 28907.56 ms, batch 32, fp32, Tesla T4
+  host inference median (full dataset)   : 28905.64 ms
   RESULT: PASS
 
 OVERALL: PASS
 
 E:\Dev\EE524-ResNet18-Project\T1>
+E:\Dev\EE524-ResNet18-Project\T1>runcheckpy
+
+E:\Dev\EE524-ResNet18-Project\T1>python tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\dev --set dev --engine out\build\x64-Release\engine.exe --batch 32 --iters 3 --warmup 1 --conv im2col-tiled
+running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out out\dev --precision fp32 --iters 3 --warmup 1 --conv im2col-tiled --batch 32
+Tesla T4 | fp32 | conv=im2col-tiled | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | GPU median 2795.88 ms | host median 2795.71 ms | 178.8 images/s
+wrote out\dev/logits.bin, out\dev/top5.bin, out\dev/timing.json
+
+end-to-end check on set 'dev' (500 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 3.433e-05, mean 2.595e-06  finite: PASS
+  top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 178.8 images/s, median 2795.88 ms, batch 32, fp32, Tesla T4
+  host inference median (full dataset)   : 2795.71 ms
+  RESULT: PASS
+
+OVERALL: PASS
+
+E:\Dev\EE524-ResNet18-Project\T1>python tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\dev --set dev --engine out\build\x64-Release\engine.exe --batch 32 --iters 3 --warmup 1 --conv im2col
+running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out out\dev --precision fp32 --iters 3 --warmup 1 --conv im2col --batch 32
+Tesla T4 | fp32 | conv=im2col | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | GPU median 2561.74 ms | host median 2561.59 ms | 195.2 images/s
+wrote out\dev/logits.bin, out\dev/top5.bin, out\dev/timing.json
+
+end-to-end check on set 'dev' (500 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 3.433e-05, mean 2.595e-06  finite: PASS
+  top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 195.2 images/s, median 2561.74 ms, batch 32, fp32, Tesla T4
+  host inference median (full dataset)   : 2561.59 ms
+  RESULT: PASS
+
+OVERALL: PASS

@@ -29,6 +29,13 @@ python ../tools/check.py --pack PACK --out out/dev --set dev                    
 ```
 `--conv` selects a complete convolution path; the default remains `direct`. The selected mode is recorded in
 `timing.json` and may be passed to the grader with `submit.py --engine-args "--conv im2col"`.
+`timing.json` reports `median_ms` (CUDA-event time) and `host_median_ms` (host-clock wall time) for a complete
+inference pass over the selected dataset. The host samples use `std::chrono::steady_clock` around submission of
+all batches and synchronization on the final GPU event, so they include GPU execution/wait time and CPU launch
+overhead. Warm-up, application startup, image loading, output copies/writes, and tensor dumps are excluded.
+`iter_ms` and `host_iter_ms` contain corresponding per-iteration samples. Run with `--set debug`, `dev`, or `val`
+to measure the corresponding dataset size, and use multiple `--iters` after warm-up for a repeatable median.
+These host samples are not CPU-reference runtimes and should not be subtracted from CUDA-event times.
 
 | Mode | Lowering | GEMM |
 |---|---|---|

@@ -27,27 +27,34 @@ python ../tools/check.py --pack PACK --out out/debug --set debug --layers       
 python ../tools/check.py --pack PACK --out out/dev --set dev                     # the leaderboard gate on the dev subset
 ./build/engine --pack PACK --print-graph --set debug --out out/g --batch 8       # the manifest as the executor sees it
 ```
-`--conv direct|im2col` selects the starter's two conv paths. Add your own mode in `executor.cu` (`ConvMode`) and tell the
-grader to use it with `submit.py --engine-args "--conv yourmode"`.
+`--conv` selects a complete convolution path; the default remains `direct`. The selected mode is recorded in
+`timing.json` and may be passed to the grader with `submit.py --engine-args "--conv im2col"`.
 
-The T1 GPU path (`--conv im2col`) retains explicit im2col and replaces the naive GEMM with shared-memory tiling:
-8 output rows by 32 channels, with 32-element K tiles and padded weight tiles to avoid bank conflicts.
+| Mode | Lowering | GEMM |
+|---|---|---|
+| `direct` | None; starter direct convolution | None |
+| `im2col-naive` | Original elementwise im2col | Original global-memory naive GEMM |
+| `im2col-tiled` | Original elementwise im2col | Initial T1 shared-memory-tiled GEMM |
+| `im2col` | Warp-per-pixel for channel counts at least 32 and divisible by 32; original elementwise kernel otherwise | T1 shared-memory-tiled GEMM |
+
+`im2col` preserves the previously optimized T1 behavior. Its tiled GEMM uses 8 output rows by 32 channels,
+with 32-element K tiles and padded weight tiles to avoid bank conflicts. Both T1 modes reuse this GEMM.
 An experiment increased the K tile width from 32 to 64 and changed the A-tile load so each lane loaded both
 32-column halves. On the T4 dev set at batch 32 (one warm-up, five timed passes), it passed the debug-layer
 and dev checks but measured 186.0 images/s versus 191.9 images/s for the 32-wide baseline measured immediately
-beforehand. The 64-wide width and A-tile load remain commented in the kernel for comparison.
-For channel counts divisible by 32, im2col assigns one warp per output pixel to reuse coordinate calculations
-and copy contiguous channels; the original elementwise kernel handles the three-channel stem and other shapes.
-Bias, residual addition and ReLU remain fused. The original naive GEMM and launch are retained as comments.
-CPU emulation uses direct convolution for this mode because the emulator cannot simulate shared memory or barriers.
-The current tiled GEMM's grid-y limit restricts the 224x224 stem to a maximum batch of 41 on the T4.
+beforehand. The 64-wide width and A-tile load remain commented in `conv_im2col_t1.cu` for comparison;
+they are not a separate runtime mode. The 4- and 16-row tile experiments are likewise not runtime modes.
+Bias, residual addition and ReLU remain fused in all paths. CPU emulation runs the original naive im2col and GEMM
+for `im2col-naive`, but uses direct convolution for the two T1 modes because the emulator cannot simulate shared
+memory or barriers. The T1 tiled GEMM's grid-y limit restricts the 224x224 stem to a maximum batch of 41 on the T4.
 
 ## Where things are
 
 | file | role | replace it? |
 |---|---|---|
 | `src/kernels/conv_direct.cu` | direct conv + fused epilogue, one thread per output | yes: this is the project |
-| `src/kernels/conv_im2col.cu` | im2col + T1 shared-memory-tiled GEMM + epilogue | yes: tune the tiled GEMM here |
+| `src/kernels/conv_im2col.cu` | Original elementwise im2col + naive GEMM; elementwise lowering is also reused by T1 | baseline |
+| `src/kernels/conv_im2col_t1.cu` | T1 warp lowering + shared-memory-tiled GEMM + epilogue | yes: tune the T1 path here |
 | `src/kernels/pool.cu`, `fc_topk.cu`, `normalize.cu` | the remaining ops | yes, when they show up in the profile |
 | `include/kernels.h` | parameter structs, `to_f32`/`from_f32<T>`, `launch_*` declarations | keep the launcher signatures |
 | `src/executor.cu` | buffers, batching loop, timing, outputs | only to fuse ops or re-plan buffers |

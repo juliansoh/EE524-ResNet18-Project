@@ -7,12 +7,12 @@
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:src\\kernels\\conv_im2col.cu||{8B382828-6202-11D1-8870-0000F87579D2}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\manifest.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}",
-      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:src\\manifest.cpp||{D0E1A5C6-B359-4E41-9B60-3365922C2A22}"
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\kernels\\conv_im2col_t1.cu||{8B382828-6202-11D1-8870-0000F87579D2}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:src\\kernels\\conv_im2col_t1.cu||{8B382828-6202-11D1-8870-0000F87579D2}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\main.cu||{8B382828-6202-11D1-8870-0000F87579D2}",
-      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:src\\main.cu||{8B382828-6202-11D1-8870-0000F87579D2}"
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|E:\\Dev\\EE524-ResNet18-Project\\T1\\RunCheckPy.bat||{3B902123-F8A7-4915-9F01-361F908088D0}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:RunCheckPy.bat||{3B902123-F8A7-4915-9F01-361F908088D0}"
     }
   ],
   "DocumentGroupContainers": [
@@ -36,34 +36,36 @@
               "RelativeDocumentMoniker": "src\\kernels\\conv_im2col.cu",
               "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\kernels\\conv_im2col.cu",
               "RelativeToolTip": "src\\kernels\\conv_im2col.cu",
-              "ViewState": "AgIAAFoAAAAAAAAAAAAAAGwAAAA1AAAAAAAAAA==",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
-              "WhenOpened": "2026-11-29T22:11:14.878Z",
+              "WhenOpened": "2026-12-03T22:42:00.912Z",
               "EditorCaption": ""
             },
             {
               "$type": "Document",
               "DocumentIndex": 1,
-              "Title": "manifest.cpp",
-              "DocumentMoniker": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\manifest.cpp",
-              "RelativeDocumentMoniker": "src\\manifest.cpp",
-              "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\manifest.cpp",
-              "RelativeToolTip": "src\\manifest.cpp",
-              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAcAAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000677|",
-              "WhenOpened": "2026-11-25T03:44:08.553Z"
+              "Title": "conv_im2col_t1.cu",
+              "DocumentMoniker": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\kernels\\conv_im2col_t1.cu",
+              "RelativeDocumentMoniker": "src\\kernels\\conv_im2col_t1.cu",
+              "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\kernels\\conv_im2col_t1.cu",
+              "RelativeToolTip": "src\\kernels\\conv_im2col_t1.cu",
+              "ViewState": "AgIAABEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
+              "WhenOpened": "2026-12-03T22:31:42.971Z",
+              "EditorCaption": ""
             },
             {
               "$type": "Document",
               "DocumentIndex": 2,
-              "Title": "main.cu",
-              "DocumentMoniker": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\main.cu",
-              "RelativeDocumentMoniker": "src\\main.cu",
-              "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T1\\src\\main.cu",
-              "RelativeToolTip": "src\\main.cu",
-              "ViewState": "AgIAAB4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
-              "WhenOpened": "2026-11-25T03:42:58.859Z"
+              "Title": "RunCheckPy.bat",
+              "DocumentMoniker": "E:\\Dev\\EE524-ResNet18-Project\\T1\\RunCheckPy.bat",
+              "RelativeDocumentMoniker": "RunCheckPy.bat",
+              "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T1\\RunCheckPy.bat",
+              "RelativeToolTip": "RunCheckPy.bat",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAACFAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000614|",
+              "WhenOpened": "2026-12-03T22:22:18.9Z",
+              "EditorCaption": ""
             }
           ]
         }

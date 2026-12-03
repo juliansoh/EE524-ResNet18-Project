@@ -41,14 +41,16 @@ inline dim3 grid1d(long long n, int block = kDefaultBlock) {
 // (defined in src/kernels/*.cu; explicitly instantiated for float, and for half when ENABLE_FP16 is set)
 template <typename T> void launch_normalize(const uint8_t* in, T* out, int B, int H, int W, int C, NormParams np);
 template <typename T> void launch_conv_direct(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
-template <typename T> void launch_conv_im2col(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA);
+template <typename T> void launch_im2col_elementwise(const ConvParams& p, const T* in, T* scratchA);
+template <typename T> void launch_conv_im2col_naive(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA);
+template <typename T> void launch_conv_im2col_t1(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA, bool use_channel_warp);
 template <typename T> void launch_maxpool(const PoolParams& p, const T* in, T* out);
 template <typename T> void launch_avgpool(int B, int HW, int C, const T* in, T* out);
 // the fc layer writes fp32 logits in every build (the category rule: logits stay fp32); top-k reads them
 template <typename T> void launch_fc(int B, int K, int N, const T* in, const T* W, const T* bias, float* out);
 void launch_topk(int B, int N, int k, const float* logits, int* out);
 
-// scratch size (elements) that launch_conv_im2col needs for a given conv shape
+// scratch size (elements) that each im2col path needs for a given conv shape
 inline size_t im2col_scratch_elems(const ConvParams& p) {
     return (size_t)p.B * p.OH * p.OW * (size_t)p.k * p.k * p.C;
 }

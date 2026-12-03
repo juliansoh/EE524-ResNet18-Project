@@ -239,7 +239,7 @@ GFLOP_PER_IMAGE = 3.63
 # ----------------------------------------------------------------------------------------------
 ENGINE_CONTRACT = {
     "usage": "engine --pack DIR --set {val|dev|debug} --out OUTDIR [--batch B] [--precision fp32|fp16] "
-             "[--conv direct|im2col] [--iters N] [--warmup W] [--dump] [--print-graph]",
+             "[--conv direct|im2col-naive|im2col-tiled|im2col] [--iters N] [--warmup W] [--dump] [--print-graph]",
     "outputs": {
         "logits.bin": "count x 1000 float32, image order of the set; logits (pre-softmax), always fp32.",
         "top5.bin": "count x 5 int32, descending by logit, lowest class index first on ties.",

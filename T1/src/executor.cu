@@ -54,8 +54,20 @@ Epi parse_epi(const std::string& e) {
 
 ConvMode parse_conv_mode(const std::string& s) {
     if (s == "direct") return ConvMode::Direct;
+    if (s == "im2col-naive") return ConvMode::Im2colNaive;
+    if (s == "im2col-tiled") return ConvMode::Im2colTiled;
     if (s == "im2col") return ConvMode::Im2col;
-    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col)");
+    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col-naive | im2col-tiled | im2col)");
+}
+
+const char* conv_mode_name(ConvMode mode) {
+    switch (mode) {
+        case ConvMode::Direct: return "direct";
+        case ConvMode::Im2colNaive: return "im2col-naive";
+        case ConvMode::Im2colTiled: return "im2col-tiled";
+        case ConvMode::Im2col: return "im2col";
+    }
+    throw std::runtime_error("invalid convolution mode");
 }
 
 // ------------------------------------------------------------------------------------------------ construction
@@ -103,7 +115,7 @@ void Engine<T>::alloc_tensors() {
     }
     // im2col scratch: the largest A over all convs at this batch size
     scratch_elems_ = 0;
-    if (mode_ == ConvMode::Im2col) {
+    if (mode_ != ConvMode::Direct) {
         for (const auto& op : m_.ops) {
             if (op.type != OpType::Conv) continue;
             ConvParams p{batch_, op.in_hw[0], op.in_hw[1], op.cin, op.out_hw[0], op.out_hw[1], op.cout, op.k, op.stride, op.pad, Epi::None};
@@ -177,7 +189,9 @@ void Engine<T>::forward_batch(int b0, int Bc) {
                 const T* in = tensor_ptr(op.in, b0);
                 switch (mode_) {
                     case ConvMode::Direct: launch_conv_direct<T>(p, in, w, bias, skip, out); break;
-                    case ConvMode::Im2col: launch_conv_im2col<T>(p, in, w, bias, skip, out, d_scratch_); break;
+                    case ConvMode::Im2colNaive: launch_conv_im2col_naive<T>(p, in, w, bias, skip, out, d_scratch_); break;
+                    case ConvMode::Im2colTiled: launch_conv_im2col_t1<T>(p, in, w, bias, skip, out, d_scratch_, false); break;
+                    case ConvMode::Im2col: launch_conv_im2col_t1<T>(p, in, w, bias, skip, out, d_scratch_, true); break;
                 }
                 break;
             }
@@ -207,7 +221,7 @@ void Engine<T>::run(int warmup, int iters, TimingResult& tr) {
     CUDA_CHECK(cudaGetDeviceProperties(&prop, 0));
     tr.device = prop.name;
     tr.precision = precision_;
-    tr.conv_mode = (mode_ == ConvMode::Direct) ? "direct" : "im2col";
+    tr.conv_mode = conv_mode_name(mode_);
     tr.images = n_images_;
     tr.batch = batch_;
     tr.iters = iters;

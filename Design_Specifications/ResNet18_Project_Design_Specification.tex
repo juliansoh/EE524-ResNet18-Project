@@ -82,6 +82,7 @@ The measured T0 starter baseline is 18.5 images/s on the course T4. T1--T4 have 
 \section{Planned test configurations}
 \label{sec:planned-tests}
 The description of ResNet and how it works is outside the scope of this document; the focus is solely on performance tuning. Table~\ref{tab:planned-configurations} summarizes each tier's launch and tile configurations, primary memory type, planned variations, and test methodology.
+All tests and configuration details will use the symbols defined in the convolution-symbol reference table in the Appendix (Table~\ref{tab:convolution-symbol-reference}).
 
 \begingroup
 \footnotesize
@@ -235,20 +236,63 @@ T1--T4 & \begin{itemize}
 \end{longtable}
 \endgroup
 
-\paragraph{Configuration notation.}
-The tuning dimensions \(M_g,N_g,K_{\mathrm{gemm}}\) denote matrix output rows, output columns, and reduction length. The block output tile is \(B_M\times B_N\), the reduction tile is \(B_K\), and the per-thread register tile is \(T_M\times T_N\). Current T1 settings come from \path{T1/src/kernels/conv_im2col.cu} and \path{T1/include/kernels.h}. Planned flattened grids contain \(\lceil M_g/B_M\rceil\lceil N_g/B_N\rceil\) blocks, avoiding the two-dimensional grid's large-batch grid.y limit; all configurations must satisfy SM 7.5 device resource limits.
-
-\paragraph{Resource accounting.}
-For single-buffer FP32 tiles with a padded weight row,
-\(S_{32}=4[B_MB_K+B_N(B_K+1)]\) bytes per block; unpadded tiles use \(4B_K(B_M+B_N)\). T1/T2 candidates require 4,736--12,416 B/block (5,248 B for the current T1 tile); T3 candidates require 6,272--24,832 B/block and 4, 8, or 16 FP32 accumulator values per thread. T1 lowering itself uses no explicit shared memory and requires \(4M_gK_{\mathrm{gemm}}\) bytes of global scratch; its primary-memory label denotes the overall T1 tiled-GEMM strategy. T4 single-buffer FP16 staging requires \(S_{16}=2B_K(B_M+B_N)\), or 2,048--8,192 B/block before layout padding. These are analytical allocations, not measured usage; include any additional staging, epilogue storage, and padding in the compiled resource report. Record actual registers/thread, shared bytes/block, local-memory spills, and achieved occupancy using compiler resource output and NCU. Register caps remain at compiler defaults; accumulator counts alone are not total register usage. No reserved/persisting L2 allocation is assumed.
-
-\paragraph{Full-collection throughput.}
-For every tier, run \texttt{check.py} with the tier's engine over the full validation collection of 3,925 images, not just the debug or dev subset. Record the reported images/s throughput and median runtime from the engine's \texttt{timing.json}, along with correctness results, batch size, precision, warm-up, and timed repetitions. Run these throughput measurements without Nsight Compute instrumentation; profiler replay times are kernel diagnostics, not end-to-end throughput. Extract the table's Nsight Compute metrics for representative layer shapes in each tier, using the metric names supported by the installed NCU version and SM 7.5.
-
-\paragraph{Evaluation controls.}
-Tune one parameter at a time, then compare the retained combinations across stem, regular 3x3, downsample 1x1, and late-stage shapes. Keep batch, precision, dataset, warm-up, timed repetitions, and profiler settings fixed within each comparison. Record median CUDA-event kernel latency, whole-engine throughput, scratch bytes, resource usage, and numerical error. Check debug layers and end-to-end correctness before accepting a configuration; apply the assignment's reduced-precision tolerance to T4. Cache and coefficient-storage experiments follow tile selection and are evaluated separately. Use only SM 7.5-compatible CUDA and course code, not cuBLAS, cuDNN, CUTLASS, CUB, Thrust, or framework GPU compute.
-
 \section{Initial Performance and Baseline}
+We have collected T0 performance data to serve as the reference for subsequent tuning. Table~\ref{tab:t0-profile-baseline} summarizes the existing Nsight Compute captures; Table~\ref{tab:t0-engine-baseline} records the available whole-engine baseline and leaves the new direct-convolution timing run pending.
+
+\begin{longtable}{p{0.28\linewidth} p{0.10\linewidth} p{0.15\linewidth} p{0.15\linewidth} p{0.10\linewidth} p{0.10\linewidth}}
+\caption{T0 Nsight Compute kernel timing and resource baseline.}\label{tab:t0-profile-baseline}\\
+\toprule
+\textbf{Capture / kernel} & \textbf{Launches} & \textbf{Total time (ms)} & \textbf{Median launch (ms)} & \textbf{Registers / thread} & \textbf{Shared bytes / block}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Capture / kernel} & \textbf{Launches} & \textbf{Total time (ms)} & \textbf{Median launch (ms)} & \textbf{Registers / thread} & \textbf{Shared bytes / block}\\
+\midrule
+\endhead
+\multicolumn{6}{l}{\textbf{T0 direct-convolution capture}}\\
+Direct convolution & 20 & 424.8323 & 26.7721 & 60 & 0\\
+Normalization & 1 & 0.0372 & 0.0372 & 17 & 0\\
+Max-pooling & 1 & 0.1777 & 0.1777 & 34 & 0\\
+Average-pooling & 1 & 0.0060 & 0.0060 & 44 & 0\\
+Fully connected & 1 & 0.1731 & 0.1731 & 47 & 0\\
+Top-k selection & 1 & 0.8318 & 0.8318 & 53 & 0\\
+\addlinespace
+\multicolumn{6}{l}{\textbf{T0 naive-im2col capture}}\\
+Elementwise im2col & 20 & 5.4771 & 0.1638 & 28 & 0\\
+Naive GEMM + epilogue & 20 & 460.7934 & 30.3168 & 25 & 0\\
+Normalization & 1 & 0.0373 & 0.0373 & 17 & 0\\
+Max-pooling & 1 & 0.1787 & 0.1787 & 34 & 0\\
+Average-pooling & 1 & 0.0061 & 0.0061 & 44 & 0\\
+Fully connected & 1 & 0.1740 & 0.1740 & 47 & 0\\
+Top-k selection & 1 & 0.8330 & 0.8330 & 53 & 0\\
+\bottomrule
+\end{longtable}
+
+The captures are from the Tesla T4, FP32, debug set (8 images), batch 8, one iteration and no warm-up. All listed kernels use 256 threads/block. Total time is the sum of \texttt{gpu\_\_time\_duration.sum} across captured launches; the median is across launches, which may have different layer shapes, not repeated measurements of one shape. The im2col and naive-GEMM totals together are 466.2705 ms. Nsight Compute replay/instrumentation affects timing, so these numbers are profiling diagnostics, not whole-engine throughput or a controlled comparison with the batch-32 run below.
+
+\begin{longtable}{p{0.21\linewidth} p{0.18\linewidth} p{0.18\linewidth} p{0.15\linewidth} p{0.18\linewidth}}
+\caption{Whole-engine T0 reference timings from the execution transcript.}\label{tab:t0-engine-baseline}\\
+\toprule
+\textbf{Convolution mode} & \textbf{GPU median (ms)} & \textbf{Host median (ms)} & \textbf{Throughput (images/s)} & \textbf{Correctness / status}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Convolution mode} & \textbf{GPU median (ms)} & \textbf{Host median (ms)} & \textbf{Throughput (images/s)} & \textbf{Correctness / status}\\
+\midrule
+\endhead
+\texttt{im2col-naive} & 28,907.56 & 28,905.64 & 17.3 & PASS; 100\% top-1 agreement\\
+\texttt{direct} (\texttt{conv\_direct}) & Pending & Pending & Pending & New timing run not yet collected\\
+\bottomrule
+\end{longtable}
+
+The \texttt{--conv im2col-naive} run used the Tesla T4, FP32, dev set (500 images), batch 32, one warm-up and three timed passes. Times cover inference over all 500 images. The checker reported maximum logit error \(3.433\times10^{-5}\), mean error \(2.595\times10^{-6}\), and an overall PASS. The existing direct-convolution NCU capture above is distinct from the pending unprofiled \texttt{conv\_direct} baseline run. Independent CPU-reference timings and full-validation-collection timings remain pending.
+
+Sources:
+\begin{itemize}
+\item \path{T1/ncu-profile_reports/Final-project-T0-Profile.ncu-repz}
+\item \path{T1/ncu-profile_reports/Final-project-T0-im2col_naive-Profile.ncu-repz}
+\item \path{T1/T1-CombinedOutput-Transcript.txt}
+\end{itemize}
 
 \section{Tiered design roadmap}
 The planned progression follows the course design: first establish data reuse in shared memory, then eliminate explicit lowering, increase per-thread reuse, and finally use T4-supported tensor-core instructions. Each tier will retain a correctness-checked preceding path as a fallback and comparison point.
@@ -441,9 +485,9 @@ The T0 values below are sums of NCU kernel durations across the listed launches,
 \textbf{Capture / kernel} & \textbf{Batch} & \textbf{Launches} & \textbf{NCU total} & \textbf{Notes}\\
 \midrule
 \endhead
-T0 direct convolution & 8 (inferred) & 20 & 424.8323 ms & Median launch 27.8499 ms; direct conv only\\
+T0 direct convolution & 8 (inferred) & 20 & 424.8323 ms & Median launch 26.7721 ms; direct conv only\\
 T0 elementwise im2col & 8 (inferred) & 20 & 5.4771 ms & Naive explicit lowering\\
-T0 naive GEMM & 8 (inferred) & 20 & 460.7934 ms & Global-memory GEMM; median launch 30.3206 ms\\
+T0 naive GEMM & 8 (inferred) & 20 & 460.7934 ms & Global-memory GEMM; median launch 30.3168 ms\\
 T1 elementwise im2col & TBD & TBD & TBD & Planned kernel; record lowering time and scratch traffic\\
 T1 warp im2col candidate & TBD & TBD & TBD & Planned comparison for channel-aligned shapes\\
 T1 tiled GEMM & TBD & TBD & TBD & Planned \(8\times32\times32\) baseline and fused epilogue\\
@@ -530,12 +574,12 @@ Autumn 2026.
 \end{thebibliography}
 
 \clearpage
-\section{Course convolution-symbol reference}
-\begin{figure}[ht]
+\appendix[Course convolution-symbol reference]
+\begin{table}[ht]
+\caption{Convolution dimensions and notation used throughout this specification. Reproduced from Professor Colin Reinhardt's University of Washington EE-524 GPU Programming course material, Autumn 2026 \cite{reinhardt-ee524-symbols}.}
+\label{tab:convolution-symbol-reference}
 \centering
 \includegraphics[width=0.96\linewidth,height=0.70\textheight,keepaspectratio]{convolution_symbol_reference.png}
-\caption{Convolution dimensions and notation used throughout this specification. Reproduced from Professor Colin Reinhardt's University of Washington EE-524 GPU Programming course material, Autumn 2026 \cite{reinhardt-ee524-symbols}.}
-\label{fig:convolution-symbol-reference}
-\end{figure}
+\end{table}
 
 \end{document}

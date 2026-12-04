@@ -1,7 +1,5 @@
-\documentclass[10pt]{article}
-\usepackage[margin=0.72in]{geometry}
+\documentclass[11pt,journal,onecolumn,letterpaper]{IEEEtran}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
 \usepackage{microtype}
 \usepackage{booktabs}
 \usepackage{longtable}
@@ -10,7 +8,6 @@
 \usepackage{xcolor}
 \usepackage{listings}
 \usepackage{graphicx}
-\usepackage{caption}
 \usepackage[hidelinks]{hyperref}
 \usepackage{enumitem}
 
@@ -29,33 +26,229 @@
   belowskip=0.7em
 }
 \setlist{nosep,leftmargin=*}
+\setlength{\tabcolsep}{4pt}
 \renewcommand{\arraystretch}{1.15}
+\renewcommand{\thesection}{\arabic{section}}
+\renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
+\renewcommand{\thesubsectiondis}{\thesubsection}
 
 \title{ResNet-18 Inference Engine\\Project Design Specification (Draft)}
-\author{EE 524 GPU Computing \hspace{1em} | \hspace{1em} Team 8\\Colin Rocks \quad Jasmine Soh \quad Julian Soh}
-\date{November 30, 2026}
+\author{Colin Rocks, Jasmine Soh, and Julian Soh\\[0.5em]
+{\small University of Washington}\\
+{\small Electrical \& Computer Engineering}\\
+{\small EE 524 GPU Programming \hspace{1em} | \hspace{1em} \textbf{Team 8}}}
+\markboth{EE 524 GPU Programming --- \textbf{Team 8}, November 30, 2026}
+{ResNet-18 Inference Engine: Project Design Specification}
 
 \begin{document}
 \maketitle
-\begin{center}
-\textbf{Status:} Prospective design specification. T1--T4 describe planned work, not completed implementation or results; T5 is a stretch goal. CPU-reference timing and host-side chrono measurements are pending and are not estimated.
-\end{center}
+\begin{abstract}
+This project optimizes a working ResNet-18 CUDA engine on the Tesla T4 through explicit im2col, implicit im2col, register tiling, and tensor cores. Each tier targets lower inference latency through improved data reuse or compute efficiency, with correctness, latency, throughput, and memory usage recorded against the naive global-memory baseline.
+\end{abstract}
 
-\section{Concise summary}
-This project will replace the deliberately naive ResNet-18 inference kernels with a sequence of CUDA convolution designs for an NVIDIA Tesla T4 (compute capability 7.5): T1 explicit im2col plus shared-memory-tiled FP32 SGEMM; T2 implicit GEMM, which computes input-gather addresses while loading tiles and removes the im2col scratch matrix; T3 register tiling and thread coarsening; and T4 FP16 tensor-core multiplication with FP32 accumulation. This document specifies the intended design and evaluation plan before that work; it does not claim that T1 or later tiers have been implemented.
+\section{Summary of kernel variants}
+Table~\ref{tab:kernel-variants} summarizes the Tesla T4 (SM 7.5) kernel variants. Operand types refer to floating-point NHWC activations after normalization of uint8 engine inputs.
 
-The measured T0 starter baseline is 18.5 images/s on the course T4. T1--T4 performance is not yet available for this proposal; expected benefits will be tested against the T0 baseline under matched conditions. The design prioritizes correctness at every tier; CPU reference timing and host-side timing remain open measurement tasks.
+\begingroup
+\footnotesize
+\renewcommand{\arraystretch}{1.05}
+\begin{longtable}{p{0.045\linewidth} p{0.245\linewidth} p{0.14\linewidth} p{0.17\linewidth} p{0.30\linewidth}}
+\caption{Summary of kernel variants.}\label{tab:kernel-variants}\\
+\toprule
+\textbf{Tier} & \textbf{Tier description} & \textbf{Primary Memory Type} & \textbf{Input data types} & \textbf{Architectural features and design techniques}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Tier} & \textbf{Tier description} & \textbf{Primary Memory Type} & \textbf{Input data types} & \textbf{Architectural features and design techniques}\\
+\midrule
+\endhead
+T0 & Naive direct convolution. Each thread computes one output by iterating over filter positions and input channels. & Global Memory & FP32, batch 32 & Starter code provided in the kit; primarily uses global memory. Its measurements establish the baseline metrics for evaluating subsequent tiers.\\
+\addlinespace
+T1 & Explicit im2col plus tiled SGEMM. Lower input patches to a matrix, then multiply by reshaped weights. & Shared Memory & FP32, batch 32\textsuperscript{a} & Optimize explicit im2col with shared-memory-tiled GEMM. Use coalesced global-memory accesses, warp-aligned channel mapping, phased tile reuse, and padded shared-memory tiles to reduce bank conflicts and improve performance.\\
+\addlinespace
+T2 & Implicit im2col / GEMM. Gather input patches directly while loading matrix tiles. & Shared Memory & FP32, batch 32\textsuperscript{a} & Reimplement explicit im2col as implicit im2col, generating patch elements on the fly during shared-memory tile loads instead of materializing the patch matrix in global memory. Eliminate intermediate matrix writes and reads to reduce memory traffic and associated access latency.\\
+\addlinespace
+T3 & Register-tiled implicit GEMM. Each thread computes multiple outputs using a private accumulator tile. & Registers & FP32, batch 32\textsuperscript{a} & Two-dimensional register tiling; thread coarsening; privatization; shared-memory tiling; aligned vectorized loads with scalar/masked tails; fused epilogue.\\
+\addlinespace
+T4 & Tensor-core implicit GEMM. Multiply gathered operand tiles using mixed-precision matrix instructions. & Tensor Cores & FP16, batch 32\textsuperscript{a} & Use \texttt{cuda\_fp16.h} helpers and a planned \texttt{pack\_half2} helper to convert two FP32 values to FP16 and pack them into one 32-bit \texttt{\_\_half2} structure (two 16-bit values). Use SM 7.5 tensor cores via MMA\textsuperscript{b} (\texttt{mma.sync}), FP32 accumulation, and a fused FP32 epilogue.\\
+\bottomrule
+\multicolumn{5}{@{}p{0.98\linewidth}@{}}{\footnotesize\textsuperscript{a}For T1--T4, batch sizes of 64 and 128 may be tested for performance.}\\
+\multicolumn{5}{@{}p{0.98\linewidth}@{}}{\footnotesize\textsuperscript{b}WMMA is obsolete.}\\
+\end{longtable}
+\endgroup
 
-\section{Scope, workload, and constraints}
-\begin{itemize}
-  \item \textbf{Workload:} ResNet-18, NHWC activations, convolution weights stored as [output channel, filter row, filter column, input channel]. Inputs are uint8 images normalized to floating point by the engine; T1--T3 are planned in FP32, with FP16 operands and FP32 accumulation planned for T4.
-  \item \textbf{Convolution notation:} Following the course convention, \(N\) is batch size, \(C\) is input channels, \(H,W\) are input height and width, \(K\) is output channels, \(R,S\) are filter height and width, and \(P,Q\) are output height and width. For the ungrouped ResNet-18 convolutions, \(G=1\) and \(C_g=C\) \cite{reinhardt-ee524-symbols}.
-  \item \textbf{T1 GEMM dimensions:} \(M_g=N\times P\times Q\), \(N_g=K\), and \(K_{\mathrm{gemm}}=C\times R\times S\). The planned lowering creates \(A\) with shape \(M_g\times K_{\mathrm{gemm}}\); the reshaped weight matrix \(\mathcal{W}\) has shape \(N_g\times K_{\mathrm{gemm}}\); the matrix output is \(O=A\mathcal{W}^T\) with shape \(M_g\times N_g\), reshaped to tensor \(Y\) with shape \(N\times P\times Q\times K\).
-  \item \textbf{GPU:} Tesla T4, SM 7.5, 40 SMs. Shared memory and registers are used explicitly by the tiled GEMM. Global memory stores inputs, weights, outputs, and the explicit im2col scratch matrix.
-  \item \textbf{Restrictions:} Course starter/CUDA implementation only; do not use cuBLAS, cuDNN, CUTLASS, CUB, Thrust, or framework GPU compute. Keep T4-compatible code (SM 7.5).
-  \item \textbf{Design risk:} A straightforward tiled GEMM mapping output-row tiles to grid.y may constrain the 224x224, three-channel stem at large batch sizes. The T1 design must validate its launch dimensions against the required batch and either use a safe grid decomposition or document a supported batch limit.
-  \item \textbf{Datasets:} debug (8 images), dev (500), and validation (3,925). Use debug for per-layer checks, dev for iteration, and validation for final scored performance.
+The measured T0 starter baseline is 18.5 images/s on the course T4. T1--T4 have not yet been implemented or measured for this proposal. Correctness and performance will be recorded at each tier under matched conditions and compared with T0. CPU-reference timing and host-side timing remain open measurement tasks.
+
+\section{Planned test configurations}
+\label{sec:planned-tests}
+The description of ResNet and how it works is outside the scope of this document; the focus is solely on performance tuning. Table~\ref{tab:planned-configurations} summarizes each tier's launch and tile configurations, primary memory type, planned variations, and test methodology.
+
+\begingroup
+\footnotesize
+\setlength{\defaultaddspace}{2em}
+\begin{longtable}{p{0.05\linewidth} >{\begin{minipage}[t]{\linewidth}\arraybackslash}p{0.26\linewidth}<{\end{minipage}} p{0.13\linewidth} >{\begin{minipage}[t]{\linewidth}\arraybackslash}p{0.21\linewidth}<{\end{minipage}} >{\begin{minipage}[t]{\linewidth}\arraybackslash}p{0.25\linewidth}<{\end{minipage}}}
+\caption{Planned test configurations and evaluation methodology.}\label{tab:planned-configurations}\\
+\toprule
+\textbf{Tier} & \textbf{Configuration} & \textbf{Primary Memory Type} & \textbf{Variations} & \textbf{Test Methodology}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Tier} & \textbf{Configuration} & \textbf{Primary Memory Type} & \textbf{Variations} & \textbf{Test Methodology}\\
+\midrule
+\endhead
+T0 & \begin{itemize}
+\item Kernel: direct convolution
+\item Block: 256 threads
+\item Grid: \(\lceil M_gN_g/256\rceil\)
+\item SMEM tile: none
+\item Register tile: \(1\times1\) output
 \end{itemize}
+& Global Memory & \begin{itemize}
+\item Unmodified starter baseline
+\item FP32, batch 32
+\end{itemize}
+& \begin{itemize}
+\item Nsight Compute profile: naive baseline
+\item Windows High Performance Timer API: host elapsed time using \texttt{Query\-Performance\-Counter} and \texttt{Query\-Performance\-Frequency}; synchronize GPU work before starting and stopping the timer
+\item Metrics: kernel duration, DRAM bytes and throughput, L1/L2 hit rates, global-memory sectors/request, achieved occupancy, registers/thread, warp stalls (especially LG throttle)
+\item Full-set \texttt{check.py}: correctness and images/s baseline
+\end{itemize}\\
+\addlinespace
+T1 & \begin{itemize}
+\item Kernels: explicit im2col + tiled GEMM
+\item Current lowering block: 256 threads
+\item Elementwise grid: \(\lceil M_gK_{\mathrm{gemm}}/t\rceil\)
+\item Warp-lowering grid: \(\lceil M_g/(t/32)\rceil\)
+\item Lowering SMEM tile: none
+\item Current GEMM block: \((32,8)\)
+\item Current GEMM grid: \((\lceil N_g/32\rceil,\lceil M_g/8\rceil)\)
+\item Current GEMM tile: \((B_M,B_N,B_K)=(8,32,32)\)
+\item SMEM: A \([8][32]\), W \([32][33]\)
+\item Register tile: \(1\times1\) output/thread
+\end{itemize}
+& Shared Memory & \begin{itemize}
+\item \path{conv_im2col.cu}: elementwise lowering + naive global-memory GEMM
+\item \path{conv_im2col_t1.cu}: shared-memory-tiled GEMM + elementwise or channel-warp lowering
+\item Add command-line arguments to select the im2col kernel variant
+\end{itemize}
+& \begin{itemize}
+\item Nsight Compute profile: lowering and GEMM separately for each variation
+\item Windows High Performance Timer API: host elapsed time using \texttt{Query\-Performance\-Counter} and \texttt{Query\-Performance\-Frequency}; synchronize GPU work before starting and stopping the timer
+\item Metrics: kernel duration, DRAM read/write bytes and throughput, global-memory sectors/request, L1/L2 hit rates, active threads/warp
+\item GEMM metrics: bank conflicts, shared bytes/block, registers/thread, occupancy, FP32 pipeline utilization, barrier and memory-dependency stalls
+\item Full-set \texttt{check.py}: correctness and end-to-end images/s
+\end{itemize}\\
+\addlinespace
+T2 & \begin{itemize}
+\item Kernel: implicit GEMM
+\item Block: \((32,B_M)\)
+\item Grid: flattened output tiles
+\item SMEM tile: \(B_M\in\{4,8,16\}\), \(B_N=32\), \(B_K\in\{32,64\}\)
+\item Register tile: \(1\times1\) output/thread
+\end{itemize}
+& Shared Memory & \begin{itemize}
+\item Six shared-memory tile combinations
+\item Matched T1/T2 tiles by shape class
+\item FP32; batches 32, optionally 64/128
+\end{itemize}
+& \begin{itemize}
+\item Nsight Compute profile: matched T1/T2 tiles by shape class
+\item Windows High Performance Timer API: host elapsed time using \texttt{Query\-Performance\-Counter} and \texttt{Query\-Performance\-Frequency}; synchronize GPU work before starting and stopping the timer
+\item Metrics: kernel duration, DRAM read/write bytes, L1/L2 hit rates, instruction count, warp stalls, bank conflicts, registers/thread, shared bytes/block, occupancy
+\item Full-set \texttt{check.py}: correctness and images/s; compare with T1
+\end{itemize}\\
+\addlinespace
+T3 & \begin{itemize}
+\item Kernel: register-tiled implicit GEMM
+\item Block: \((B_N/T_N,B_M/T_M)\)
+\item Threads/block: 32--512
+\item Grid: flattened output tiles
+\item SMEM tile: \(B_M\in\{16,32\}\), \(B_N\in\{32,64\}\), \(B_K\in\{32,64\}\)
+\item Register tile \((T_M,T_N)\): \((2,2)\), \((4,2)\), \((4,4)\)
+\end{itemize}
+& Registers & \begin{itemize}
+\item 24 SMEM/register tile combinations
+\item Scalar versus aligned float4 loads
+\item FP32; batches 32, optionally 64/128
+\end{itemize}
+& \begin{itemize}
+\item Nsight Compute profile: 24 tile combinations, then valid vector-load variants
+\item Windows High Performance Timer API: host elapsed time using \texttt{Query\-Performance\-Counter} and \texttt{Query\-Performance\-Frequency}; synchronize GPU work before starting and stopping the timer
+\item Metrics: kernel duration, registers/thread, local-memory load/store traffic (spill evidence), occupancy, eligible warps/cycle, FP32 pipeline utilization, shared-memory throughput
+\item Full-set \texttt{check.py}: correctness and images/s; compare with T2
+\end{itemize}\\
+\addlinespace
+T4 & \begin{itemize}
+\item Kernel: tensor-core implicit GEMM
+\item Block: 128 or 256 threads
+\item Warps/block: 4 or 8
+\item Grid: flattened output tiles
+\item CTA tile \((B_M,B_N)\): \((32,32)\), \((32,64)\), \((64,64)\)
+\item SMEM reduction tile \(B_K\): 16 or 32
+\item MMA/register fragment: \(16\times8\times8\) across one warp
+\end{itemize}
+& Tensor Cores & \begin{itemize}
+\item 12 CTA/reduction/warp combinations
+\item FP16; batches 32, optionally 64/128
+\item Masked/padded tails or safe fallback
+\end{itemize}
+& \begin{itemize}
+\item Nsight Compute profile: 12 CTA/reduction/warp combinations
+\item Windows High Performance Timer API: host elapsed time using \texttt{Query\-Performance\-Counter} and \texttt{Query\-Performance\-Frequency}; synchronize GPU work before starting and stopping the timer
+\item Metrics: kernel duration, tensor-pipeline utilization and instruction count, DRAM/shared-memory throughput, bank conflicts, registers/thread, shared bytes/block, occupancy
+\item Full-set \texttt{check.py} in FP16 mode: numerical correctness and images/s; compare with FP32 tiers
+\end{itemize}\\
+\addlinespace
+T1--T4 & \begin{itemize}
+\item Test: coefficient storage
+\item Block/grid: selected configuration
+\item SMEM/register tiles: fixed
+\item Bias budget: \(4N_g\) bytes in constant memory
+\item Weights: global, staged to SMEM/registers
+\end{itemize}
+& Shared Memory (T1--T2); Registers (T3); Tensor Cores (T4) & \begin{itemize}
+\item Bias: global versus constant memory
+\item Warp-uniform broadcast where applicable
+\end{itemize}
+& \begin{itemize}
+\item Nsight Compute profile: fixed-tile bias-storage comparison where warp-uniform broadcast is applicable
+\item Metrics: kernel duration, constant-memory requests/cache behavior where supported, DRAM bytes, warp stalls
+\item Full-set \texttt{check.py}: correctness and images/s for each retained variant
+\end{itemize}\\
+\addlinespace
+T1--T4 & \begin{itemize}
+\item Test: L1/L2 policy
+\item Block/grid: selected configuration
+\item SMEM/register tiles: fixed
+\item Input data: fixed
+\end{itemize}
+& Shared Memory (T1--T2); Registers (T3); Tensor Cores (T4) & \begin{itemize}
+\item Cache preference: default, prefer-L1, prefer-shared (where supported)
+\item Operand loads: default versus L2-only (\texttt{.cg})
+\end{itemize}
+& \begin{itemize}
+\item Nsight Compute profile: separate cache-policy comparisons
+\item Metrics: kernel duration, L1/L2 hit rates, cache throughput, DRAM bytes and throughput, occupancy, warp stalls
+\item Full-set \texttt{check.py}: correctness and images/s for each retained variant
+\end{itemize}\\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\paragraph{Configuration notation.}
+The tuning dimensions \(M_g,N_g,K_{\mathrm{gemm}}\) denote matrix output rows, output columns, and reduction length. The block output tile is \(B_M\times B_N\), the reduction tile is \(B_K\), and the per-thread register tile is \(T_M\times T_N\). Current T1 settings come from \path{T1/src/kernels/conv_im2col.cu} and \path{T1/include/kernels.h}. Planned flattened grids contain \(\lceil M_g/B_M\rceil\lceil N_g/B_N\rceil\) blocks, avoiding the two-dimensional grid's large-batch grid.y limit; all configurations must satisfy SM 7.5 device resource limits.
+
+\paragraph{Resource accounting.}
+For single-buffer FP32 tiles with a padded weight row,
+\(S_{32}=4[B_MB_K+B_N(B_K+1)]\) bytes per block; unpadded tiles use \(4B_K(B_M+B_N)\). T1/T2 candidates require 4,736--12,416 B/block (5,248 B for the current T1 tile); T3 candidates require 6,272--24,832 B/block and 4, 8, or 16 FP32 accumulator values per thread. T1 lowering itself uses no explicit shared memory and requires \(4M_gK_{\mathrm{gemm}}\) bytes of global scratch; its primary-memory label denotes the overall T1 tiled-GEMM strategy. T4 single-buffer FP16 staging requires \(S_{16}=2B_K(B_M+B_N)\), or 2,048--8,192 B/block before layout padding. These are analytical allocations, not measured usage; include any additional staging, epilogue storage, and padding in the compiled resource report. Record actual registers/thread, shared bytes/block, local-memory spills, and achieved occupancy using compiler resource output and NCU. Register caps remain at compiler defaults; accumulator counts alone are not total register usage. No reserved/persisting L2 allocation is assumed.
+
+\paragraph{Full-collection throughput.}
+For every tier, run \texttt{check.py} with the tier's engine over the full validation collection of 3,925 images, not just the debug or dev subset. Record the reported images/s throughput and median runtime from the engine's \texttt{timing.json}, along with correctness results, batch size, precision, warm-up, and timed repetitions. Run these throughput measurements without Nsight Compute instrumentation; profiler replay times are kernel diagnostics, not end-to-end throughput. Extract the table's Nsight Compute metrics for representative layer shapes in each tier, using the metric names supported by the installed NCU version and SM 7.5.
+
+\paragraph{Evaluation controls.}
+Tune one parameter at a time, then compare the retained combinations across stem, regular 3x3, downsample 1x1, and late-stage shapes. Keep batch, precision, dataset, warm-up, timed repetitions, and profiler settings fixed within each comparison. Record median CUDA-event kernel latency, whole-engine throughput, scratch bytes, resource usage, and numerical error. Check debug layers and end-to-end correctness before accepting a configuration; apply the assignment's reduced-precision tolerance to T4. Cache and coefficient-storage experiments follow tile selection and are evaluated separately. Use only SM 7.5-compatible CUDA and course code, not cuBLAS, cuDNN, CUTLASS, CUB, Thrust, or framework GPU compute.
+
+\section{Initial Performance and Baseline}
 
 \section{Tiered design roadmap}
 The planned progression follows the course design: first establish data reuse in shared memory, then eliminate explicit lowering, increase per-thread reuse, and finally use T4-supported tensor-core instructions. Each tier will retain a correctness-checked preceding path as a fallback and comparison point.
@@ -219,9 +412,9 @@ Warp im2col candidate & Evaluate 256 threads/block; 8 warps/block; 8 pixels/bloc
 \addlinespace
 Naive GEMM & 256 threads/block; 1-D grid over \(M_gN_g\) & 25 regs/thread; 0 B shared (T0 NCU baseline) & FP32; global A and W; fused epilogue & T0 baseline and T1 comparison\\
 \addlinespace
-Tiled GEMM: \(B_M=8,B_N=32,B_K=32\) & Candidate 32x8 threads; grid \((\lceil N/32\rceil,\lceil M/8\rceil)\) & Registers TBD; 5,248 B analytical shared-memory allocation & FP32 accumulators; padded W stride 33; default caches initially & Planned T1 baseline configuration\\
+Tiled GEMM: \(B_M=8,B_N=32,B_K=32\) & Candidate 32x8 threads; flattened grid of \(\lceil M_g/8\rceil\lceil N_g/32\rceil\) blocks & Registers TBD; 5,248 B analytical shared-memory allocation & FP32 accumulators; padded W stride 33; default caches initially & Planned T1 baseline configuration\\
 \addlinespace
-Tiled GEMM: \(B_M=4,8,16\), \(B_N=32,B_K=32\) & Same block and grid formula, with 4/8/16 rows & Registers and shared memory to measure per variant & Hold dataset, batch, K tile, and build fixed & Planned tile-shape sweep\\
+Tiled GEMM: \(B_M=4,8,16\), \(B_N=32,B_K=32\) & Blocks \((32,B_M)\); flattened output-tile grid as in Section~\ref{sec:planned-tests} & Registers and shared memory to measure per variant & Hold dataset, batch, K tile, and build fixed & Planned tile-shape sweep\\
 \addlinespace
 Tiled GEMM: \(B_K=64\) & \(B_M=8,B_N=32\); each lane loads two A halves & 10,368 B analytical shared-memory allocation; registers TBD & Same FP32 arithmetic and cache policy & Planned comparison against \(B_K=32\)\\
 \addlinespace
@@ -229,11 +422,11 @@ T2 implicit GEMM & Start from \(B_M=8,B_N=32,B_K=32\); grid as T1; tune by shape
 \addlinespace
 T3 register-tiled implicit GEMM & Candidate CTA \(B_M\in\{16,32\},B_N\in\{32,64\},B_K\in\{32,64\}\); thread register tile \(T_M\times T_N\) to sweep & Shared tile size follows CTA; registers/occupancy/spills TBD & FP32; float4 only for aligned vector segments; per-shape dispatch planned & Planned; tune one dimension at a time; reject spilling/incorrect tails\\
 \addlinespace
-T4 tensor-core implicit GEMM & Candidate WMMA tile \(16\times16\times16\), CTA tile and warp count to tune; per-shape launch & Fragment/register and shared requirements TBD & FP16 operands, FP32 accumulator; padding/masked tails; SM 7.5 WMMA or mma.sync & Planned; reduced-precision gate and FP32-reference comparison required\\
+T4 tensor-core implicit GEMM & MMA tile \(16\times8\times8\); CTA tiles, reduction sizes, and 4/8-warps sweep in Section~\ref{sec:planned-tests} & Fragment/register usage TBD; 2,048--8,192 B unpadded FP16 staging & FP16 operands, FP32 accumulator; padding/masked tails; SM 7.5 \texttt{mma.sync} & Planned; reduced-precision gate and FP32-reference comparison required\\
 \bottomrule
 \end{longtable}
 
-\paragraph{Measurement controls.} For a fair sweep, hold GPU, binary, dataset, precision, batch, warm-up, timed iterations, and profiler replay mode constant. Sweep one variable at a time: \(B_M\in\{4,8,16\}\), then \(B_K\in\{32,64\}\), followed by any launch/warp mapping change. Record both kernel-only CUDA-event/NCU time and whole-engine throughput. Check partial tiles and all supported epilogues with the layer checker after each change. Cache policy and register caps remain at compiler defaults unless explicitly added as a separate experiment.
+\paragraph{Measurement controls.} For a fair sweep, hold GPU, binary, dataset, precision, batch, warm-up, timed iterations, and profiler replay mode constant. Sweep one variable at a time: \(B_M\in\{4,8,16\}\), then \(B_K\in\{32,64\}\), followed by any launch/warp mapping change. Record both kernel-only CUDA-event/NCU time and whole-engine throughput. Check partial tiles and all supported epilogues with the layer checker after each change. Use the complete configuration matrix and separate cache/coefficient-storage experiments in Section~\ref{sec:planned-tests}; register caps remain at compiler defaults.
 
 \section{Baseline and planned timing results}
 \subsection{Starter GPU kernel timings and planned T1 measurements}
@@ -324,8 +517,9 @@ After implementing T1, profile representative stem, regular 3x3, downsample 1x1,
 
 \section{Sources}
 \begin{itemize}
-  \item Starter and baseline records: \texttt{T1/src/kernels/conv\_direct.cu}, \texttt{T1/src/kernels/conv\_im2col.cu}, \texttt{T1/README.md}, and the T0 NCU profile reports.
-  \item Course architecture/tier overview: \texttt{T1/Au26\_L6\_FinalProject\_ResNet18-Engine\_Intro\_v2\_w\_notes.pdf}.
+  \item Starter and baseline records: \path{T1/src/kernels/conv_direct.cu}, \path{T1/src/kernels/conv_im2col.cu}, \path{T1/README.md}, and the T0 NCU profile reports.
+  \item Course architecture/tier overview:\\
+  \path{T1/Au26_L6_FinalProject_ResNet18-Engine_Intro_v2_w_notes.pdf}.
 \end{itemize}
 
 \begin{thebibliography}{9}
@@ -336,7 +530,6 @@ Autumn 2026.
 \end{thebibliography}
 
 \clearpage
-\appendix
 \section{Course convolution-symbol reference}
 \begin{figure}[ht]
 \centering

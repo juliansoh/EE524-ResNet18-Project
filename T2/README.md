@@ -2,8 +2,9 @@
 
 > **T2 changes (vs. T1):** the GPU conv path is now `--conv igemm` (`src/kernels/conv_igemm.cu`), an implicit GEMM
 > replacing T1's `--conv im2col`. The im2col buffer and its kernels are gone; the A tile is gathered from the NHWC input
-> during the shared-memory tile load. Bias + residual add + ReLU stay fused in the GEMM epilogue. Tile height (4/8/16
-> rows) is chosen per conv shape in `pick_tile_m()` from the grid size and SM count. `launch_conv_igemm` takes no
+> during the tile load. Bias + residual add + ReLU stay fused in the GEMM epilogue. Each warp owns WR output pixels
+> (WR = 4/2/1, chosen per conv shape in `pick_wr()` from the grid size and SM count); A is gathered into registers and
+> broadcast with warp shuffles, so only the weight tile uses shared memory. `launch_conv_igemm` takes no
 > scratch pointer. Details below under "Run and check".
 
 Complete, correct, deliberately naive. It passes `check.py` as shipped; every kernel in it is yours to replace.
@@ -43,13 +44,17 @@ The T2 GPU path (`--conv igemm`, `src/kernels/conv_igemm.cu`) is an implicit GEM
   count is a multiple of 32, a 32-element K step stays inside one (kh, kw) tap, so the tap decode is uniform per step;
   the 3-channel stem uses a generic per-element decode.
 - Bias, residual addition and ReLU stay fused in the GEMM store.
-- Per-shape launch config: `pick_tile_m()` picks 16, 8 or 4 output rows per block (x 32 channels, 32-element K tiles,
-  padded weight tile against bank conflicts) from the grid size and the SM count. Tall tiles are used when the grid has
-  at least 8 blocks per SM, medium tiles at 4, short tiles otherwise (the 14x14 and 7x7 layers at small batch). These
+- Warp tiling: a block is 4 warps; each warp owns WR output pixels x 32 output channels (lane = channel), so each lane
+  keeps WR accumulators. Lane `t` gathers `A[m_r][k0 + t]` into a register and the warp broadcasts it with
+  `__shfl_sync`, so A never uses shared memory and each shared-memory weight read is reused for WR pixels. The weight
+  tile (32x32, padded against bank conflicts) is double-buffered, giving one `__syncthreads` per K step instead of two,
+  and the A gathers are issued before that barrier so their latency overlaps the weight-tile load.
+- Per-shape launch config: `pick_wr()` picks WR = 4, 2 or 1 (16, 8 or 4 pixels per block). WR = 4 is used when the grid
+  has at least 8 blocks per SM, WR = 2 at 4, WR = 1 otherwise (the 14x14 and 7x7 layers at small batch). These
   thresholds are first estimates and still need tuning with NCU on the T4.
 - CPU emulation uses direct convolution for this mode because the emulator cannot simulate shared memory or barriers.
-- The grid-y limit (65535 blocks) still bounds the batch: the 224x224 stem uses 16-row tiles, so batch is limited to
-  about 83 images.
+- The grid-y limit (65535 blocks) still bounds the batch: the 224x224 stem uses WR = 4 (16 pixels per block), so batch
+  is limited to about 83 images.
 
 For the T1 version (explicit im2col, 8x32 tiles) see `../T1`.
 

@@ -2,65 +2,72 @@
 \providecommand\hyper@newdestlabel[2]{}
 \providecommand\HyField@AuxAddToFields[1]{}
 \providecommand\HyField@AuxAddToCoFields[2]{}
-\citation{reinhardt-ee524-symbols}
-\@writefile{toc}{\contentsline {section}{\numberline {1}Concise summary}{1}{section.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {2}Scope, workload, and constraints}{1}{section.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {3}Tiered design roadmap}{1}{section.3}\protected@file@percent }
 \gdef \LT@i {\LT@entry 
-    {1}{59.60315pt}\LT@entry 
-    {1}{116.36346pt}\LT@entry 
-    {1}{209.23969pt}\LT@entry 
-    {1}{111.19843pt}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}T2: implicit GEMM}{2}{subsection.3.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}T3: register tiling and thread coarsening}{2}{subsection.3.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}T4: FP16 tensor-core path}{3}{subsection.3.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}T5: stretch-only fusion}{3}{subsection.3.4}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {4}Kernel designs and pseudocode}{3}{section.4}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Direct convolution baseline}{3}{subsection.4.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}Elementwise explicit im2col (fallback and baseline)}{4}{subsection.4.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}Warp-per-pixel channel im2col (planned candidate)}{4}{subsection.4.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}Naive global-memory GEMM baseline}{4}{subsection.4.4}\protected@file@percent }
-\gdef \LT@ii {\LT@entry 
-    {1}{85.39685pt}\LT@entry 
-    {1}{111.19843pt}\LT@entry 
-    {1}{121.52063pt}\LT@entry 
+    {1}{31.21906pt}\LT@entry 
+    {1}{134.41748pt}\LT@entry 
+    {1}{80.23969pt}\LT@entry 
     {1}{95.71906pt}\LT@entry 
-    {1}{100.87622pt}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}T1 shared-memory tiled GEMM with fused epilogue (planned)}{5}{subsection.4.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}Supporting operations}{5}{subsection.4.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {5}Tuning and optimization matrix}{5}{section.5}\protected@file@percent }
-\gdef \LT@iii {\LT@entry 
-    {1}{126.6778pt}\LT@entry 
+    {3}{164.08252pt}}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Summary of kernel variants}{1}{section.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {I}{Summary of kernel variants.}}{1}{table.1}\protected@file@percent }
+\newlabel{tab:kernel-variants}{{I}{1}{Summary of kernel variants}{table.1}{}}
+\gdef \LT@ii {\LT@entry 
+    {1}{33.80157pt}\LT@entry 
+    {1}{142.15717pt}\LT@entry 
     {1}{75.08252pt}\LT@entry 
-    {1}{90.56189pt}\LT@entry 
-    {1}{90.56189pt}\LT@entry 
-    {1}{126.6778pt}}
-\@writefile{toc}{\contentsline {paragraph}{\numberline {5.00a}Measurement controls.}{6}{paragraph.5.0.0.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {6}Baseline and planned timing results}{6}{section.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.1}Starter GPU kernel timings and planned T1 measurements}{6}{subsection.6.1}\protected@file@percent }
+    {1}{116.36346pt}\LT@entry 
+    {1}{137.0pt}}
+\@writefile{toc}{\contentsline {section}{\numberline {2}Planned test configurations}{2}{section.2}\protected@file@percent }
+\newlabel{sec:planned-tests}{{2}{2}{Planned test configurations}{section.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {II}{Planned test configurations and evaluation methodology.}}{2}{table.2}\protected@file@percent }
+\newlabel{tab:planned-configurations}{{II}{2}{Planned test configurations and evaluation methodology}{table.2}{}}
+\gdef \LT@iii {\LT@entry 
+    {1}{152.47937pt}\LT@entry 
+    {1}{59.60315pt}\LT@entry 
+    {1}{85.39685pt}\LT@entry 
+    {1}{85.39685pt}\LT@entry 
+    {1}{59.60315pt}\LT@entry 
+    {1}{59.60315pt}}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Initial Performance and Baseline}{4}{section.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {III}{T0 Nsight Compute kernel timing and resource baseline.}}{4}{table.3}\protected@file@percent }
+\newlabel{tab:t0-profile-baseline}{{III}{4}{T0 Nsight Compute kernel timing and resource baseline}{table.3}{}}
 \gdef \LT@iv {\LT@entry 
     {1}{116.36346pt}\LT@entry 
-    {1}{90.56189pt}\LT@entry 
-    {1}{131.84283pt}\LT@entry 
-    {1}{126.6778pt}}
+    {1}{100.87622pt}\LT@entry 
+    {1}{100.87622pt}\LT@entry 
+    {1}{85.39685pt}\LT@entry 
+    {1}{100.87622pt}}
 \gdef \LT@v {\LT@entry 
-    {1}{121.52063pt}\LT@entry 
-    {1}{90.56189pt}\LT@entry 
-    {1}{121.52063pt}\LT@entry 
-    {1}{157.63654pt}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.2}Whole-engine measurements}{7}{subsection.6.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.3}CPU reference and host timing results (pending)}{7}{subsection.6.3}\protected@file@percent }
+    {1}{157.63654pt}\LT@entry 
+    {1}{198.91748pt}\LT@entry 
+    {1}{142.15717pt}}
+\@writefile{lot}{\contentsline {table}{\numberline {IV}{Whole-engine T0 reference timings from the execution transcripts using Windows High Performance Timer API.}}{5}{table.4}\protected@file@percent }
+\newlabel{tab:t0-engine-baseline}{{IV}{5}{Whole-engine T0 reference timings from the execution transcripts using Windows High Performance Timer API}{table.4}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {4}Nsight Compute Recommended Tuning and Optimization from Baseline}{5}{section.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {V}{Direct-convolution baseline: Nsight Compute findings and tuning recommendations.}}{5}{table.5}\protected@file@percent }
+\newlabel{tab:ncu-direct-recommendations}{{V}{5}{Direct-convolution baseline: Nsight Compute findings and tuning recommendations}{table.5}{}}
+\gdef \LT@vi {\LT@entry 
+    {1}{157.63654pt}\LT@entry 
+    {1}{198.91748pt}\LT@entry 
+    {1}{142.15717pt}}
+\gdef \LT@vii {\LT@entry 
+    {1}{157.63654pt}\LT@entry 
+    {1}{198.91748pt}\LT@entry 
+    {1}{142.15717pt}}
+\@writefile{lot}{\contentsline {table}{\numberline {VI}{Elementwise-im2col baseline: Nsight Compute findings and tuning recommendations.}}{6}{table.6}\protected@file@percent }
+\newlabel{tab:ncu-im2col-recommendations}{{VI}{6}{Elementwise-im2col baseline: Nsight Compute findings and tuning recommendations}{table.6}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {VII}{Naive-GEMM baseline: Nsight Compute findings and tuning recommendations.}}{6}{table.7}\protected@file@percent }
+\newlabel{tab:ncu-gemm-recommendations}{{VII}{6}{Naive-GEMM baseline: Nsight Compute findings and tuning recommendations}{table.7}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {5}Psuedocode and Algorithm Planning}{7}{section.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.1}T1: explicit im2col with tiled GEMM (\texttt  {im2col-tiled})}{7}{subsection.5.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.2}T2: implicit GEMM}{7}{subsection.5.2}\protected@file@percent }
 \bibcite{reinhardt-ee524-symbols}{1}
-\@writefile{toc}{\contentsline {section}{\numberline {7}Nsight Compute initial analysis and guidance}{8}{section.7}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {7.1}T0 direct convolution}{8}{subsection.7.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {7.2}T0 im2col and naive GEMM}{8}{subsection.7.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {7.3}Planned T1 profiling and decision criteria}{8}{subsection.7.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {8}Verification, reporting, and open items}{8}{section.8}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {9}Sources}{8}{section.9}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.3}T3: register tiling and thread coarsening}{8}{subsection.5.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.4}T4: FP16 tensor-core path}{8}{subsection.5.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.5}T5: stretch-only fusion}{8}{subsection.5.5}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{References}{9}{section*.1}\protected@file@percent }
 \citation{reinhardt-ee524-symbols}
-\citation{reinhardt-ee524-symbols}
-\@writefile{toc}{\contentsline {section}{\numberline {10}Course convolution-symbol reference}{10}{section.10}\protected@file@percent }
-\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Convolution dimensions and notation used throughout this specification. Reproduced from Professor Colin Reinhardt's University of Washington EE-524 GPU Programming course material, Autumn 2026 \cite  {reinhardt-ee524-symbols}.}}{10}{figure.1}\protected@file@percent }
-\newlabel{fig:convolution-symbol-reference}{{1}{10}{Convolution dimensions and notation used throughout this specification. Reproduced from Professor Colin Reinhardt's University of Washington EE-524 GPU Programming course material, Autumn 2026 \cite {reinhardt-ee524-symbols}}{figure.1}{}}
+\@writefile{toc}{\contentsline {section}{Appendix: Course convolution-symbol reference}{10}{section*.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {VIII}{\ignorespaces Convolution dimensions and notation used throughout this specification. Reproduced from Professor Colin Reinhardt's University of Washington EE-524 GPU Programming course material, Autumn 2026 \cite  {reinhardt-ee524-symbols}.}}{10}{table.8}\protected@file@percent }
+\newlabel{tab:convolution-symbol-reference}{{VIII}{10}{Convolution dimensions and notation used throughout this specification. Reproduced from Professor Colin Reinhardt's University of Washington EE-524 GPU Programming course material, Autumn 2026 \cite {reinhardt-ee524-symbols}}{table.8}{}}
 \gdef \@abspage@last{10}

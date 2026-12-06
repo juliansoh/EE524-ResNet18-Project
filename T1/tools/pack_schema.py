@@ -243,16 +243,13 @@ ENGINE_CONTRACT = {
     "outputs": {
         "logits.bin": "count x 1000 float32, image order of the set; logits (pre-softmax), always fp32.",
         "top5.bin": "count x 5 int32, descending by logit, lowest class index first on ties.",
-        "timing.json": "device, precision, batch, per-iteration CUDA-event and host inference ms, their medians, "
-                       "images_per_s, emulation flag.",
+        "timing.json": "device, precision, batch, per-iteration ms, median ms, images_per_s, emulation flag.",
         "dump/<tensor>.bin": "With --dump (set must fit in one batch): every manifest tensor except image_u8, "
                              "count x [shape], float32 (top5 int32).",
     },
-    "timing": "CUDA-event compute timing: all images are resident on the device before the clock starts; the timed "
-              "region runs from the first normalize kernel to the last top-k kernel over all batches; D2H happens after. "
-              "Host timing uses std::chrono::steady_clock around submission of all batches and synchronization on the "
-              "final GPU event. Both exclude warm-up; each sample covers one complete pass over the selected dataset. "
-              "The host time includes GPU execution/waiting and launch overhead, not application startup or file output.",
+    "timing": "Compute only. All images are resident on the device before the clock starts; the timed region runs "
+              "from the first normalize kernel to the last top-k kernel over all batches; D2H happens after. "
+              "1 warm-up iteration, then --iters timed iterations; the median is reported.",
 }
 
 FORBIDDEN_IN_SCORED_PATH = ["cublas", "cudnn", "cutlass", "cub/", "thrust", "torch", "onnxruntime", "nvinfer", "tensorrt"]

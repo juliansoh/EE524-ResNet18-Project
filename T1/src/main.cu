@@ -60,25 +60,23 @@ Args parse(int argc, char** argv) {
 
 template <typename T>
 int run_engine(const Manifest& m, const Args& a) {
-    TimingResult tr;
     Engine<T> eng(m, a.pack, a.batch, parse_conv_mode(a.conv));
     eng.load_images(a.set);
     if (a.dump && eng.image_count() > a.batch) {
         std::fprintf(stderr, "--dump needs the whole set in one batch; set --batch %d or larger\n", eng.image_count());
         return 2;
     }
+    TimingResult tr;
     eng.run(a.warmup, a.iters, tr);
     std::filesystem::create_directories(a.out);
-    eng.write_outputs(a.out);
+    eng.write_outputs(a.out, tr);
     if (a.dump) {
         std::filesystem::create_directories(a.out + "/dump");
         eng.dump(a.out + "/dump");
     }
-    write_timing_result(a.out, tr);
-    std::printf("%s | %s | conv=%s | set=%s (%d images) | batch %d | %d warm-up + %d timed | GPU median %.2f ms | host median %.2f ms | %.1f images/s%s\n",
+    std::printf("%s | %s | conv=%s | set=%s (%d images) | batch %d | %d warm-up + %d timed | median %.2f ms | %.1f images/s%s\n",
                 tr.device.c_str(), tr.precision.c_str(), tr.conv_mode.c_str(), a.set.c_str(), tr.images, tr.batch, tr.warmup,
-                tr.iters, tr.median_ms, tr.host_median_ms, tr.images_per_s,
-                tr.emulation ? " [CPU EMULATION: GPU timing is meaningless]" : "");
+                tr.iters, tr.median_ms, tr.images_per_s, tr.emulation ? " [CPU EMULATION: timing is meaningless]" : "");
     std::printf("wrote %s/logits.bin, %s/top5.bin, %s/timing.json%s\n", a.out.c_str(), a.out.c_str(), a.out.c_str(),
                 a.dump ? ", dump/*.bin" : "");
     return 0;

@@ -1,5 +1,6 @@
 # Fdb version 4
-["pdflatex"] 1796521926.60548 "ResNet18_Project_Design_Specification.tex" "ResNet18_Project_Design_Specification.pdf" "ResNet18_Project_Design_Specification" 1796521927.35425 0
+["pdflatex"] 1796533889.72923 "/Users/juliansoh/Documents/dev/EE524-ResNet18-Project/Design_Specifications/ResNet18_Project_Design_Specification.tex" "ResNet18_Project_Design_Specification.pdf" "ResNet18_Project_Design_Specification" 1796533890.65492 0
+  "/Users/juliansoh/Documents/dev/EE524-ResNet18-Project/Design_Specifications/ResNet18_Project_Design_Specification.tex" 1796533889.31846 55736 2ed6c408decb8291bc4623c760dc7be1 ""
   "/usr/local/texlive/2025/texmf-dist/fonts/enc/dvips/base/8r.enc" 1165713224 4850 80dc9bab7f31fb78a000ccfed0e27cab ""
   "/usr/local/texlive/2025/texmf-dist/fonts/map/fontname/texfonts.map" 1577235249 3524 cb3e574dea2d1052e39280babc910dc8 ""
   "/usr/local/texlive/2025/texmf-dist/fonts/tfm/adobe/courier/pcrb8r.tfm" 1136768653 1292 3059476c50a24578715759f22652f3d0 ""
@@ -126,10 +127,10 @@
   "/usr/local/texlive/2025/texmf-var/fonts/map/pdftex/updmap/pdftex.map" 1757903869 5467155 19efa205003f9ecad95fbbaa6ff24da1 ""
   "/usr/local/texlive/2025/texmf-var/web2c/pdftex/pdflatex.fmt" 1741450574 3345740 46b66fdb0378f7bf5921b5eabf1762b8 ""
   "/usr/local/texlive/2025/texmf.cnf" 1741450484 577 418a7058ec8e006d8704f60ecd22c938 ""
-  "ResNet18_Project_Design_Specification.aux" 1796521927.27338 12284 86fce749cbbecb15ec6ba21883be2131 "pdflatex"
-  "ResNet18_Project_Design_Specification.out" 1796521927.27552 4908 ef0ca0a373c576780f9f4992092fef4f "pdflatex"
-  "ResNet18_Project_Design_Specification.tex" 1796521921.99657 55736 2ed6c408decb8291bc4623c760dc7be1 ""
-  "convolution_symbol_reference.png" 1796062567.6238 45429 0c089db05f70cdd0225f3e193986f9e0 ""
+  "ResNet18_Project_Design_Specification.aux" 1796533890.57912 12284 86fce749cbbecb15ec6ba21883be2131 "pdflatex"
+  "ResNet18_Project_Design_Specification.out" 1796533890.58038 4908 ef0ca0a373c576780f9f4992092fef4f "pdflatex"
+  "ResNet18_Project_Design_Specification.tex" 1796533889.31846 55736 2ed6c408decb8291bc4623c760dc7be1 ""
+  "convolution_symbol_reference.png" 1796533889.31921 45429 0c089db05f70cdd0225f3e193986f9e0 ""
   (generated)
   "ResNet18_Project_Design_Specification.aux"
   "ResNet18_Project_Design_Specification.log"

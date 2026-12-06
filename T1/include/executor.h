@@ -13,13 +13,16 @@ enum class ConvMode { Direct, Im2colNaive, Im2colTiled, Im2col };
 ConvMode parse_conv_mode(const std::string& s);
 
 struct TimingResult {
-    std::vector<float> iter_ms;          // one entry per timed iteration (all batches)
+    std::vector<float> iter_ms;          // CUDA-event ms per timed whole-dataset iteration
+    std::vector<double> host_iter_ms;    // host wall ms per timed whole-dataset inference iteration
     float median_ms = 0.f;
+    double host_median_ms = 0.0;
     double images_per_s = 0.0;
     int images = 0, batch = 0, iters = 0, warmup = 0;
     std::string device, precision, conv_mode;
     bool emulation = false;
 };
+void write_timing_result(const std::string& outdir, const TimingResult& tr);
 
 template <typename T>
 class Engine {
@@ -33,8 +36,8 @@ public:
     void load_images(const std::string& set_name);
     // warm-up + timed iterations; each iteration runs the whole set through the network (compute only)
     void run(int warmup, int iters, TimingResult& tr);
-    // logits.bin (fp32), top5.bin (int32), timing.json
-    void write_outputs(const std::string& outdir, const TimingResult& tr) const;
+    // logits.bin (fp32) and top5.bin (int32)
+    void write_outputs(const std::string& outdir) const;
     // dump/<tensor>.bin for every manifest tensor except image_u8 (requires the set to fit in one batch)
     void dump(const std::string& outdir) const;
 

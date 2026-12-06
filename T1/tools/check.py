@@ -164,6 +164,8 @@ def print_end_to_end(rep: dict) -> None:
         emu = "  [CPU emulation: not a score]" if t.get("emulation") else ""
         print(f"  timing.json                            : {t.get('images_per_s', 0):.1f} images/s, median {t.get('median_ms', 0):.2f} ms, "
               f"batch {t.get('batch')}, {t.get('precision')}, {t.get('device')}{emu}")
+        if "host_median_ms" in t:
+            print(f"  host inference median (full dataset)   : {t['host_median_ms']:.2f} ms")
     print("  RESULT:", "PASS" if rep["pass"] else "FAIL")
 
 

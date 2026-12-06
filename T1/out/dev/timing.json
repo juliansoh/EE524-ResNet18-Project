@@ -1,17 +1,23 @@
 {
  "batch": 32,
- "conv_mode": "im2col",
+ "conv_mode": "direct",
  "device": "Tesla T4",
  "emulation": false,
+ "host_iter_ms": [
+  26796.3687,
+  26926.3192,
+  26931.8587
+ ],
+ "host_median_ms": 26926.3192,
  "images": 500,
- "images_per_s": 193.8325841091921,
+ "images_per_s": 18.568017112748773,
  "iter_ms": [
-  2576.24609375,
-  2579.545654296875,
-  2600.365966796875
+  26798.078125,
+  26928.0234375,
+  26933.560546875
  ],
  "iters": 3,
- "median_ms": 2579.545654296875,
+ "median_ms": 26928.0234375,
  "precision": "fp32",
  "warmup": 1
 }

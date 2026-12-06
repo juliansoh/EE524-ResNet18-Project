@@ -1,1 +1,0 @@
-tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\val --set val --engine out\build\x64-Release\engine.exe --batch 32 --iters 3 --warmup 1 --conv igemm

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -234,22 +233,14 @@ void Engine<T>::run(int warmup, int iters, TimingResult& tr) {
     CUDA_CHECK(cudaEventCreate(&start));
     CUDA_CHECK(cudaEventCreate(&stop));
     tr.iter_ms.clear();
-    tr.host_iter_ms.clear();
     for (int it = 0; it < warmup + iters; ++it) {
-        // Host timing covers submitting every batch and waiting for the final GPU work
-        // in this dataset pass. It is not application startup/output time or CPU-only time.
-        const auto host_start = std::chrono::steady_clock::now();
         CUDA_CHECK(cudaEventRecord(start));
         for (int b0 = 0; b0 < n_images_; b0 += batch_) forward_batch(b0, std::min(batch_, n_images_ - b0));
         CUDA_CHECK(cudaEventRecord(stop));
         CUDA_CHECK(cudaEventSynchronize(stop));
-        const auto host_stop = std::chrono::steady_clock::now();
         float ms = 0.f;
         CUDA_CHECK(cudaEventElapsedTime(&ms, start, stop));
-        if (it >= warmup) {
-            tr.iter_ms.push_back(ms);
-            tr.host_iter_ms.push_back(std::chrono::duration<double, std::milli>(host_stop - host_start).count());
-        }
+        if (it >= warmup) tr.iter_ms.push_back(ms);
     }
     CUDA_CHECK(cudaEventDestroy(start));
     CUDA_CHECK(cudaEventDestroy(stop));
@@ -257,14 +248,11 @@ void Engine<T>::run(int warmup, int iters, TimingResult& tr) {
     std::sort(sorted.begin(), sorted.end());
     tr.median_ms = sorted.empty() ? 0.f : sorted[sorted.size() / 2];
     tr.images_per_s = tr.median_ms > 0 ? n_images_ / (tr.median_ms / 1000.0) : 0.0;
-    std::vector<double> host_sorted = tr.host_iter_ms;
-    std::sort(host_sorted.begin(), host_sorted.end());
-    tr.host_median_ms = host_sorted.empty() ? 0.0 : host_sorted[host_sorted.size() / 2];
 }
 
 // ------------------------------------------------------------------------------------------------ outputs
 template <typename T>
-void Engine<T>::write_outputs(const std::string& outdir) const {
+void Engine<T>::write_outputs(const std::string& outdir, const TimingResult& tr) const {
     // logits are fp32 on the device in every build
     const Buf& lb = bufs_[m_.tensor_index.at("logits")];
     std::vector<float> logits((size_t)n_images_ * lb.elems_per_img);
@@ -276,9 +264,6 @@ void Engine<T>::write_outputs(const std::string& outdir) const {
     CUDA_CHECK(cudaMemcpy(top5.data(), tb.d, top5.size() * sizeof(int), cudaMemcpyDeviceToHost));
     write_file(join(outdir, "top5.bin"), top5.data(), top5.size() * sizeof(int));
 
-}
-
-void write_timing_result(const std::string& outdir, const TimingResult& tr) {
     nlohmann::json j;
     j["device"] = tr.device;
     j["precision"] = tr.precision;
@@ -289,14 +274,10 @@ void write_timing_result(const std::string& outdir, const TimingResult& tr) {
     j["warmup"] = tr.warmup;
     j["iters"] = tr.iters;
     j["iter_ms"] = tr.iter_ms;
-    j["host_iter_ms"] = tr.host_iter_ms;
     j["median_ms"] = tr.median_ms;
-    j["host_median_ms"] = tr.host_median_ms;
     j["images_per_s"] = tr.images_per_s;
     std::ofstream f(join(outdir, "timing.json"));
-    if (!f) throw std::runtime_error("cannot write " + join(outdir, "timing.json"));
     f << j.dump(1) << "\n";
-    if (!f) throw std::runtime_error("failed writing " + join(outdir, "timing.json"));
 }
 
 template <typename T>

@@ -12,5 +12,6 @@
     "\\src",
     "\\src\\kernels"
   ],
+  "SelectedNode": "\\src\\kernels\\conv_im2col.cu",
   "PreviewInSolutionExplorer": false
 }

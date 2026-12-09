@@ -1,0 +1,16 @@
+
+E:\Dev\EE524-ResNet18-Project\T4>python tools\check.py --pack "C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack" --out out\dev --set dev --engine out\build\x64-Release\engine.exe --batch 32 --precision fp16 --iters 3 --warmup 1 --conv tensor 
+Tesla T4 | fp16 | conv=tensor | set=dev (500 images) | batch 32 | 1 warm-up + 3 timed | median 1352.27 ms | 369.7 images/s
+wrote out\dev/logits.bin, out\dev/top5.bin, out\dev/timing.json
+running: out\build\x64-Release\engine.exe --pack C:\Users\juliansoh\OneDrive\Education\EE 524 GPU Computing\final-project\artifacts\resnet18_pack --set dev --out out\dev --precision fp16 --iters 3 --warmup 1 --conv tensor --batch 32
+
+end-to-end check on set 'dev' (500 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 3.382e-02, mean 2.545e-03  finite: PASS
+  top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 369.7 images/s, median 1352.27 ms, batch 32, fp16, Tesla T4
+  RESULT: PASS
+
+OVERALL: PASS

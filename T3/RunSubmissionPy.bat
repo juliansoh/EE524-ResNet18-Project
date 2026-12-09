@@ -1,0 +1,1 @@
+python tools\submit.py --team "Team-8" --members "Jasmine Soh, Colin Rocks, Julian Soh" --category fp32 --batch 32 --tier 3 --src . --engine-args "--conv igemm" --outdir submissions

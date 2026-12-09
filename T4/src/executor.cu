@@ -58,8 +58,9 @@ ConvMode parse_conv_mode(const std::string& s) {
     if (s == "im2col-tiled") return ConvMode::Im2colTiled;
     if (s == "im2col") return ConvMode::Im2col;
     if (s == "igemm") return ConvMode::Igemm;
+    if (s == "igemm-reg") return ConvMode::IgemmReg;
     if (s == "tensor") return ConvMode::Tensor;
-    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col-naive | im2col-tiled | im2col | igemm | tensor)");
+    throw std::runtime_error("unknown --conv mode: " + s + " (direct | im2col-naive | im2col-tiled | im2col | igemm | igemm-reg | tensor)");
 }
 
 const char* conv_mode_name(ConvMode mode) {
@@ -69,6 +70,7 @@ const char* conv_mode_name(ConvMode mode) {
         case ConvMode::Im2colTiled: return "im2col-tiled";
         case ConvMode::Im2col: return "im2col";
         case ConvMode::Igemm: return "igemm";
+        case ConvMode::IgemmReg: return "igemm-reg";
         case ConvMode::Tensor: return "tensor";
     }
     throw std::runtime_error("invalid convolution mode");
@@ -197,6 +199,7 @@ void Engine<T>::forward_batch(int b0, int Bc) {
                     case ConvMode::Im2colTiled: launch_conv_im2col_t1<T>(p, in, w, bias, skip, out, d_scratch_, false); break;
                     case ConvMode::Im2col: launch_conv_im2col_t1<T>(p, in, w, bias, skip, out, d_scratch_, true); break;
                     case ConvMode::Igemm: launch_conv_igemm<T>(p, in, w, bias, skip, out); break;
+                    case ConvMode::IgemmReg: launch_conv_igemm_reg<T>(p, in, w, bias, skip, out); break;
                     case ConvMode::Tensor: launch_conv_tensor<T>(p, in, w, bias, skip, out); break;
                 }
                 break;

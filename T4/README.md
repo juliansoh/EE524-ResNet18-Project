@@ -37,9 +37,26 @@ python ../tools/check.py --pack PACK --out out/dev --set dev                    
 | `im2col-tiled` | Original elementwise im2col | Initial T1 shared-memory-tiled GEMM |
 | `im2col` | Warp-per-pixel for channel counts at least 32 and divisible by 32; original elementwise kernel otherwise | T1 shared-memory-tiled GEMM |
 | `igemm` | Input patches gathered on demand, without an im2col buffer | T2 implicit GEMM |
-| `tensor` | Placeholder | Not implemented |
+| `igemm-reg` | Input patches gathered on demand, without an im2col buffer | T3 K4 register-tiled implicit GEMM |
+| `tensor` | Implicit input-patch gather | T4 FP16 MMA (`mma.sync`), FP32 accumulation |
 
-`--conv tensor` dispatches to `src/kernels/tensor.cu` and reports an error until the tensor convolution is implemented; it does not produce inference results.
+`--conv tensor` requires `--precision fp16` and uses T4-compatible `mma.sync.m16n8k8` with FP32 accumulators.
+Each block cooperatively stages FP16 input-patch and weight tiles in shared memory. The current launcher
+uses a 128x128 output tile for layers with more than 64 output channels and a 128x64 tile otherwise;
+each warp still computes a 32x32 tile using 16x8 MMA instructions. Shared tiles use an 8-wide
+fragment-major layout. Aligned 3x3 layers use an incremental channel/filter-tap gather; one lane per
+four-lane MMA group loads cached row coordinates and broadcasts them with warp shuffles, avoiding the
+epoch-4 shared-coordinate bank conflicts. The general gather retains scalar-half shared staging because
+pair-packed staging introduced conflicts in the generic 128x64 specialization. Nsight Compute reported
+zero shared load/store bank conflicts across 40 Tensor convolution launches. The original direct-gather
+Tensor Core kernel remains in `tensor.cu` for comparison but is not launched. On the Tesla T4 dev set at
+batch 32, the first staged 32x32 block tile measured 366.6 images/s
+versus 121.0 images/s for the direct-gather path; the 64x64 block tile later measured 609.9 images/s.
+The conflict-free 128x128/128x64 configuration measured about 1391 images/s in a five-pass run and
+passed the end-to-end dev check. The epoch-3 row-major profile had reported about 10.8 million
+shared-load bank conflicts. Strict debug per-layer FP16 reference tolerances still fail on the same
+accumulated precision drift seen in earlier Tensor-mode runs, while the end-to-end debug gate passes.
+CPU emulation uses direct convolution.
 
 `im2col` preserves the previously optimized T1 behavior. Its tiled GEMM uses 8 output rows by 32 channels,
 with 32-element K tiles and padded weight tiles to avoid bank conflicts. Both T1 modes reuse this GEMM.
@@ -58,6 +75,10 @@ and SM count, and fuses bias, residual addition, and ReLU. It uses no im2col scr
 convolution because it cannot emulate shared memory or barriers. On the T4, the grid-y limit bounds the 224x224 stem
 to a maximum batch of 83.
 
+`igemm-reg` adds T3's K4 1D register tiling while keeping T4's original T2 path available as `igemm`. Each block stages
+input and weight tiles in shared memory, and each thread reuses a weight value across multiple output-pixel accumulators.
+Its tile sizes are selected per convolution shape. CPU emulation uses direct convolution.
+
 ## Where things are
 
 | file | role | replace it? |
@@ -66,7 +87,8 @@ to a maximum batch of 83.
 | `src/kernels/conv_im2col.cu` | Original elementwise im2col + naive GEMM; elementwise lowering is also reused by T1 | baseline |
 | `src/kernels/conv_im2col_t1.cu` | T1 warp lowering + shared-memory-tiled GEMM + epilogue | yes: tune the T1 path here |
 | `src/kernels/conv_igemm.cu` | T2 implicit GEMM + fused epilogue | yes: tune the implicit path here |
-| `src/kernels/tensor.cu` | tensor convolution scaffold | yes: implement the tensor path here |
+| `src/kernels/conv_igemm_reg.cu` | T3 K4 register-tiled implicit GEMM + fused epilogue | yes: tune the register-tiled path here |
+| `src/kernels/tensor.cu` | FP16 Tensor Core convolution with shared-memory staging | yes: tune the tensor path here |
 | `src/kernels/pool.cu`, `fc_topk.cu`, `normalize.cu` | the remaining ops | yes, when they show up in the profile |
 | `include/kernels.h` | parameter structs, `to_f32`/`from_f32<T>`, `launch_*` declarations | keep the launcher signatures |
 | `src/executor.cu` | buffers, batching loop, timing, outputs | only to fuse ops or re-plan buffers |

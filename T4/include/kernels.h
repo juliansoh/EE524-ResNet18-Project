@@ -45,6 +45,7 @@ template <typename T> void launch_im2col_elementwise(const ConvParams& p, const 
 template <typename T> void launch_conv_im2col_naive(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA);
 template <typename T> void launch_conv_im2col_t1(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out, T* scratchA, bool use_channel_warp);
 template <typename T> void launch_conv_igemm(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
+template <typename T> void launch_conv_igemm_reg(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
 template <typename T> void launch_conv_tensor(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
 template <typename T> void launch_maxpool(const PoolParams& p, const T* in, T* out);
 template <typename T> void launch_avgpool(int B, int HW, int C, const T* in, T* out);

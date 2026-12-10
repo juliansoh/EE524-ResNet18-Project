@@ -81,6 +81,7 @@ int run_engine(const Manifest& m, const Args& a) {
         eng.set_refiner(refiner.get(), a.refine_tau);
     }
     if (a.op_times) eng.enable_op_times();
+    if (a.dump) eng.set_dump_mode(true);
     if (a.dump && eng.image_count() > a.batch) {
         std::fprintf(stderr, "--dump needs the whole set in one batch; set --batch %d or larger\n", eng.image_count());
         return 2;

@@ -49,6 +49,10 @@ public:
     void set_refiner(Engine<float>* refiner, float tau) { refiner_ = refiner; refine_tau_ = tau; }
     // time every op (and the refinement) with events in the timed iterations; adds a sync per op
     void enable_op_times() { op_ms_.assign(m_.ops.size() + 1, 0.0); }
+    // when true (--dump), fused ops still populate intermediate tensors so check.py --layers sees every tensor
+    void set_dump_mode(bool on) {
+        if (dump_mode_ != on) { dump_mode_ = on; destroy_graph(); }
+    }
     // recompute images d_images[rows[i]] and overwrite rows rows[i] of d_logits and d_top5
     void refine_rows(const uint8_t* d_images, const std::vector<int>& rows, float* d_logits, int* d_top5);
 
@@ -83,7 +87,17 @@ private:
     int* d_rows_ = nullptr;           // refiner: index list of the images to recompute
     size_t rows_capacity_ = 0;
     std::vector<double> op_ms_;       // ms per iteration (whole set) per op, then the refinement; empty = off
+    bool dump_mode_ = false;
+#ifndef CPU_EMULATION
+    cudaStream_t main_stream_ = nullptr;
+    cudaStream_t ds_stream_ = nullptr;   // concurrent branch for downsample 1x1 convs sharing op.in in L2
+    cudaEvent_t fork_ev_ = nullptr;
+    cudaEvent_t join_ev_ = nullptr;
+    cudaGraphExec_t graph_exec_ = nullptr;   // captured full-set forward pass (rebuilt if load_images is called again)
+#endif
     int refine_near_ties();           // returns the number of images recomputed
+    void launch_conv_op(const Op& op, int b0, int Bc);
+    void destroy_graph();
 
     T* tensor_ptr(const std::string& name, int b0) const;    // pointer for a batch starting at image b0 (storage type T)
     float* logits_ptr(int b0) const;                         // fp32 logits, full-set buffer

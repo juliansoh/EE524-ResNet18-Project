@@ -47,6 +47,11 @@ template <typename T> void launch_conv_im2col_t1(const ConvParams& p, const T* i
 template <typename T> void launch_conv_igemm(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
 template <typename T> void launch_conv_igemm_reg(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
 template <typename T> void launch_conv_tensor(const ConvParams& p, const T* in, const T* w, const T* bias, const T* skip, T* out);
+// Fused normalize + 7x7/s2 stem conv + 3x3/s2 maxpool for the fp16 tensor path (returns false if shapes do not match).
+// When stem_dump is non-null (used with --dump), the 112x112x64 stem tensor is also written for per-layer checks.
+template <typename T>
+bool launch_stem_maxpool_tensor(const uint8_t* img, NormParams np, const ConvParams& cp, const PoolParams& pp,
+                                const T* w, const T* bias, T* stem_dump, T* pool_out);
 template <typename T> void launch_maxpool(const PoolParams& p, const T* in, T* out);
 template <typename T> void launch_avgpool(int B, int HW, int C, const T* in, T* out);
 // the fc layer writes fp32 logits in every build (the category rule: logits stay fp32); top-k reads them

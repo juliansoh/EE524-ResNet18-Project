@@ -17,7 +17,12 @@
 #include <cmath>           // INFINITY, fmaxf on every host compiler
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
-#define LAUNCH(kernel, grid, block, ...) kernel<<<(grid), (block)>>>(__VA_ARGS__)
+// Active stream used by LAUNCH(...); defaults to stream 0 so standalone launchers work unchanged.
+inline cudaStream_t& active_cuda_stream() {
+    static cudaStream_t s = 0;
+    return s;
+}
+#define LAUNCH(kernel, grid, block, ...) kernel<<<(grid), (block), 0, active_cuda_stream()>>>(__VA_ARGS__)
 #else
 // ------------------------------------------------------------------------------------------- emulation
 #include <chrono>

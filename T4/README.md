@@ -58,6 +58,13 @@ shared-load bank conflicts. Strict debug per-layer FP16 reference tolerances sti
 accumulated precision drift seen in earlier Tensor-mode runs, while the end-to-end debug gate passes.
 CPU emulation uses direct convolution.
 
+**fp16 near-tie refinement (`--refine-tau T`).** The per-layer check requires `top5.bin` to equal the reference
+top-5 on all 8 debug images. fp16 drift moves the gap between two logits by up to about 0.03 (p99.9 on val), and
+debug image 4 has two logits 0.0018 apart, so the plain tensor path fails that check. With `--refine-tau 0.03`, an
+image whose top-6 logits have a gap below 0.03 is recomputed in fp32 (`igemm-reg`) inside the timed region, and its
+logits and top-5 rows are replaced. This refines about 17% of val; the refined rows are bit-identical to an fp32 run.
+`timing.json` records `refined_images`. Submit fp16 with `--engine-args "--conv tensor --refine-tau 0.03"`.
+
 `im2col` preserves the previously optimized T1 behavior. Its tiled GEMM uses 8 output rows by 32 channels,
 with 32-element K tiles and padded weight tiles to avoid bank conflicts. Both T1 modes reuse this GEMM.
 An experiment increased the K tile width from 32 to 64 and changed the A-tile load so each lane loaded both

@@ -1,5 +1,6 @@
 // FP16 Tensor Core convolution using implicit input-patch gathering.
 #include "kernels.h"	//cuda_fp16.h already included by kernels.h
+#include <cstdlib>
 #include <stdexcept>
 #include <type_traits>
 
@@ -129,7 +130,7 @@ __global__ void conv_tensor_fp16_kernel(ConvParams p, const __half* __restrict__
 // multiple 16x8 MMA tiles, reusing staged A and W values for more output work.
 // W[N,K] has the same layout as column-major B[K,N]. BK stays at 32 so this
 // experiment changes output-tile reuse without also changing the K tile.
-template <int BM, int BN, int WARPS_M, int WARPS_N, bool FAST_3X3>
+template <int BM, int BN, int WARPS_M, int WARPS_N, bool ALIGNED_GATHER>
 __global__ void conv_tensor_staged_fp16_kernel(ConvParams p, const __half* __restrict__ in,
                                                const __half* __restrict__ w, const __half* __restrict__ bias,
                                                const __half* __restrict__ skip, __half* __restrict__ out) {
@@ -148,19 +149,24 @@ __global__ void conv_tensor_staged_fp16_kernel(ConvParams p, const __half* __res
     // __shared__ __half w_tile[BN][BK];
     // __shared__ __half a_tile_padded[BM][BK + 1];
     // __shared__ __half w_tile_padded[BN][BK + 1];
-    // Pair-pack aligned 3x3 and 128x128 tiles. Generic 128x64 kernels retain
+    // Pair-pack aligned-gather and 128x128 tiles. Generic 128x64 kernels retain
     // scalar-half staging because pair-packed staging conflicts on that warp grid.
-    constexpr bool PAIR_PACKED = FAST_3X3 || BN > 64;
+    constexpr bool PAIR_PACKED = ALIGNED_GATHER || BN > 64;
     using SharedElement = std::conditional_t<PAIR_PACKED, __half2, __half>;
     constexpr int shared_elements_per_row = PAIR_PACKED ? 4 : 8;
-    __shared__ SharedElement a_tile[(BK / 8) * BM * shared_elements_per_row];
-    __shared__ SharedElement w_tile[(BK / 8) * BN * shared_elements_per_row];
-    // Epoch 4 traced the residual conflicts to all lanes loading shared row
-    // coordinates. Keep the cache, but have one lane per four-lane MMA group
-    // load each value and broadcast it with shuffles.
-    [[maybe_unused]] __shared__ int input_y[FAST_3X3 ? BM : 1];
-    [[maybe_unused]] __shared__ int input_x[FAST_3X3 ? BM : 1];
-    [[maybe_unused]] __shared__ long long input_batch[FAST_3X3 ? BM : 1];
+    // Each (8-wide K chunk, row) is 16 contiguous bytes, so both tiles can also be filled with uint4 stores.
+    __shared__ __align__(16) SharedElement a_tile[(BK / 8) * BM * shared_elements_per_row];
+    __shared__ __align__(16) SharedElement w_tile[(BK / 8) * BN * shared_elements_per_row];
+    // Per output row: top-left input coordinate of its window and the batch offset, computed once per block so the
+    // gathers below need no 64-bit div/mod.
+    __shared__ int input_y[BM];
+    __shared__ int input_x[BM];
+    __shared__ long long input_batch[BM];
+    // Generic gather only: (dy, dx, ci) of each K column of the current K tile; dy = kNoTap marks K padding.
+    constexpr int kNoTap = 1 << 20;
+    [[maybe_unused]] __shared__ int k_dy[ALIGNED_GATHER ? 1 : BK];
+    [[maybe_unused]] __shared__ int k_dx[ALIGNED_GATHER ? 1 : BK];
+    [[maybe_unused]] __shared__ int k_ci[ALIGNED_GATHER ? 1 : BK];
 
     const int tid = threadIdx.x;
     const int lane = tid & 31;
@@ -174,75 +180,70 @@ __global__ void conv_tensor_staged_fp16_kernel(ConvParams p, const __half* __res
     const int warp_col = (warp % WARPS_N) * warp_cols;
     const int group = lane >> 2;
     const int pair = (lane & 3) * 2;
+    const bool w_vec = Kdim % 8 == 0 && (reinterpret_cast<uintptr_t>(w) & 15) == 0;
 
-    if constexpr (FAST_3X3) {
-        if (tid < BM) {
-            const long long m = block_row + tid;
-            if (m < M) {
-                const int ox = static_cast<int>(m % p.OW);
-                const int oy = static_cast<int>((m / p.OW) % p.OH);
-                const int b = static_cast<int>(m / ((long long)p.OW * p.OH));
-                input_y[tid] = oy * p.s - p.p;
-                input_x[tid] = ox * p.s - p.p;
-                input_batch[tid] = (long long)b * p.H * p.W * p.C;
-            } else {
-                input_y[tid] = 0;
-                input_x[tid] = 0;
-                input_batch[tid] = 0;
-            }
+    for (int r = tid; r < BM; r += threads) {
+        const long long m = block_row + r;
+        if (m < M) {
+            const int ox = static_cast<int>(m % p.OW);
+            const int oy = static_cast<int>((m / p.OW) % p.OH);
+            const int b = static_cast<int>(m / ((long long)p.OW * p.OH));
+            input_y[r] = oy * p.s - p.p;
+            input_x[r] = ox * p.s - p.p;
+            input_batch[r] = (long long)b * p.H * p.W * p.C;
+        } else {
+            input_y[r] = -kNoTap;   // with input_x, pushes every tap of a row past M out of bounds
+            input_x[r] = -kNoTap;
+            input_batch[r] = 0;
         }
-        __syncthreads();
     }
+    __syncthreads();
+    // Generic gather of A[row][kk] for the current K tile, from the row and K tables.
+    [[maybe_unused]] auto gather = [&](int row, int kk) -> __half {
+        const int iy = input_y[row] + k_dy[kk];
+        const int ix = input_x[row] + k_dx[kk];
+        if (iy < 0 || iy >= p.H || ix < 0 || ix >= p.W) return __float2half_rn(0.0f);
+        return in[input_batch[row] + ((long long)iy * p.W + ix) * p.C + k_ci[kk]];
+    };
 
     // Each warp holds one FP32 accumulator fragment per 16x8 output tile.
     float accum[row_tiles][col_tiles][4] = {};
     [[maybe_unused]] int channel0 = 0, filter_y = 0, filter_x = 0;
     for (int k0 = 0; k0 < Kdim; k0 += BK) {
+        if constexpr (!ALIGNED_GATHER) {
+            // The previous iteration ended with a barrier, so no thread still reads the old K table.
+            if (tid < BK) {
+                const int kk = k0 + tid;
+                if (kk < Kdim) {
+                    const int tap = kk / p.C;
+                    k_ci[tid] = kk - tap * p.C;
+                    k_dy[tid] = tap / p.k;
+                    k_dx[tid] = tap - (tap / p.k) * p.k;
+                } else {
+                    k_dy[tid] = kNoTap;
+                    k_dx[tid] = 0;
+                    k_ci[tid] = 0;
+                }
+            }
+            __syncthreads();
+        }
         // All threads cooperate to fill both shared tiles. Invalid M, N, K and
         // convolution-padding coordinates become zero instead of being read.
-        if constexpr (FAST_3X3) {
-            // Since C is divisible by BK, a K tile never crosses a filter tap.
-            // Incremental channel/tap counters replace per-element div/mod.
-            for (int i = tid; i < BM * BK / 2; i += threads) {
-                // Each lane stages two adjacent channels as one shared half2 word.
-                const int half_index = i * 2;
-                const int row_chunk = half_index / 8;
-                const int row = row_chunk % BM;
-                const int kk = (row_chunk / BM) * 8 + (half_index & 7);
-                const int group_leader = lane & ~3;
-                int iy_value = 0, ix_value = 0;
-                unsigned long long batch_value = 0;
-                if ((lane & 3) == 0) {
-                    iy_value = input_y[row];
-                    ix_value = input_x[row];
-                    batch_value = static_cast<unsigned long long>(input_batch[row]);
-                }
-                const int iy_base = __shfl_sync(0xffffffffu, iy_value, group_leader);
-                const int ix_base = __shfl_sync(0xffffffffu, ix_value, group_leader);
-                const uint32_t batch_lo = __shfl_sync(
-                    0xffffffffu, static_cast<uint32_t>(batch_value), group_leader);
-                const uint32_t batch_hi = __shfl_sync(
-                    0xffffffffu, static_cast<uint32_t>(batch_value >> 32), group_leader);
-                const unsigned long long batch =
-                    (static_cast<unsigned long long>(batch_hi) << 32) | batch_lo;
-                const int iy = iy_base + filter_y;
-                const int ix = ix_base + filter_x;
-                __half value0 = __float2half_rn(0.0f);
-                __half value1 = __float2half_rn(0.0f);
-                if (block_row + row < M && iy >= 0 && iy < p.H && ix >= 0 && ix < p.W) {
-                    const long long input_index =
-                        batch +
-                        ((long long)iy * p.W + ix) * p.C + channel0 + kk;
-                    value0 = in[input_index];
-                    value1 = in[input_index + 1];
-                }
-                a_tile[i] = __halves2half2(value0, value1);
+        if constexpr (ALIGNED_GATHER) {
+            // Since C is divisible by BK, a K tile never crosses a filter tap, and every 8-channel chunk is 16
+            // contiguous, 16-byte-aligned bytes of one input pixel: one uint4 load and store per (row, chunk).
+            // Consecutive threads take consecutive rows, so the shared coordinate reads do not conflict.
+            for (int v = tid; v < BM * BK / 8; v += threads) {
+                const int row = v % BM;
+                const int chunk = v / BM;
+                const int iy = input_y[row] + filter_y;
+                const int ix = input_x[row] + filter_x;
+                uint4 value = make_uint4(0u, 0u, 0u, 0u);
+                if (block_row + row < M && iy >= 0 && iy < p.H && ix >= 0 && ix < p.W)
+                    value = *reinterpret_cast<const uint4*>(
+                        in + input_batch[row] + ((long long)iy * p.W + ix) * p.C + channel0 + chunk * 8);
+                reinterpret_cast<uint4*>(a_tile)[v] = value;
             }
-            // Former code let every lane read these shared coordinates directly;
-            // those duplicate per-group reads produced epoch-4 bank conflicts.
-            // const int iy = input_y[row] + filter_y;
-            // const int ix = input_x[row] + filter_x;
-            // const long long input_index = input_batch[row] + ...;
         } else if constexpr (PAIR_PACKED) {
             // Larger generic tiles keep the faster pair-packed representation;
             // the 128x64 generic fallback below remains scalar to avoid conflicts.
@@ -251,9 +252,7 @@ __global__ void conv_tensor_staged_fp16_kernel(ConvParams p, const __half* __res
                 const int row_chunk = half_index / 8;
                 const int row = row_chunk % BM;
                 const int kk = (row_chunk / BM) * 8 + (half_index & 7);
-                const __half value0 = load_patch_value(p, in, block_row + row, k0 + kk);
-                const __half value1 = load_patch_value(p, in, block_row + row, k0 + kk + 1);
-                a_tile[i] = __halves2half2(value0, value1);
+                a_tile[i] = __halves2half2(gather(row, kk), gather(row, kk + 1));
             }
         } else {
             // Original general gather is retained as the fallback: it handles
@@ -264,10 +263,20 @@ __global__ void conv_tensor_staged_fp16_kernel(ConvParams p, const __half* __res
                 const int row_chunk = i / 8;
                 const int row = row_chunk % BM;
                 const int kk = (row_chunk / BM) * 8 + (i & 7);
-                a_tile[i] = load_patch_value(p, in, block_row + row, k0 + kk);
+                a_tile[i] = gather(row, kk);
             }
         }
-        if constexpr (PAIR_PACKED) {
+        if (w_vec) {
+            // Kdim % 8 == 0 and an aligned base keep each 8-wide K chunk of a W row inside the row and 16-byte aligned.
+            for (int v = tid; v < BN * BK / 8; v += threads) {
+                const int col = v % BN;
+                const int kc = k0 + (v / BN) * 8;
+                const int n = block_col + col;
+                uint4 value = make_uint4(0u, 0u, 0u, 0u);
+                if (n < N && kc < Kdim) value = *reinterpret_cast<const uint4*>(w + (long long)n * Kdim + kc);
+                reinterpret_cast<uint4*>(w_tile)[v] = value;
+            }
+        } else if constexpr (PAIR_PACKED) {
             for (int i = tid; i < BN * BK / 2; i += threads) {
                 const int half_index = i * 2;
                 const int col_chunk = half_index / 8;
@@ -335,11 +344,11 @@ __global__ void conv_tensor_staged_fp16_kernel(ConvParams p, const __half* __res
         }
         // No thread may overwrite a tile until all warps have finished reading it.
         __syncthreads();
-        if constexpr (FAST_3X3) {
+        if constexpr (ALIGNED_GATHER) {
             channel0 += BK;
             if (channel0 == p.C) {
                 channel0 = 0;
-                if (++filter_x == 3) {
+                if (++filter_x == p.k) {
                     filter_x = 0;
                     ++filter_y;
                 }
@@ -370,6 +379,53 @@ __global__ void conv_tensor_staged_fp16_kernel(ConvParams p, const __half* __res
 }
 #endif
 
+#ifndef CPU_EMULATION
+template <int BM, int BN, int WARPS_M, int WARPS_N>
+void launch_staged(const ConvParams& p, const __half* in, const __half* w, const __half* bias, const __half* skip, __half* out) {
+    const long long M = (long long)p.B * p.OH * p.OW;
+    const dim3 block(WARPS_M * WARPS_N * 32);
+    const dim3 grid(static_cast<unsigned>((M + BM - 1) / BM), static_cast<unsigned>((p.K + BN - 1) / BN));
+    if (p.C > 0 && p.C % 32 == 0 && (reinterpret_cast<uintptr_t>(in) & 15) == 0)
+        LAUNCH((conv_tensor_staged_fp16_kernel<BM, BN, WARPS_M, WARPS_N, true>), grid, block, p, in, w, bias, skip, out);
+    else
+        LAUNCH((conv_tensor_staged_fp16_kernel<BM, BN, WARPS_M, WARPS_N, false>), grid, block, p, in, w, bias, skip, out);
+}
+
+// Tile configurations: BM x BN output tile, WARPS_M x WARPS_N warps. TENSOR_TILE_CONFIG=<index> forces one
+// configuration for every conv, which is how the per-shape choice below was measured (RTX 2080, fp16, batch 128).
+using StagedLauncher = void (*)(const ConvParams&, const __half*, const __half*, const __half*, const __half*, __half*);
+constexpr StagedLauncher kTileConfigs[] = {
+    launch_staged<128, 128, 4, 4>,   // 0: T4 default for K > 64, 32x32 per warp
+    launch_staged<128, 64, 4, 2>,    // 1: T4 default for K <= 64, 32x32 per warp
+    launch_staged<64, 64, 2, 2>,     // 2: 32x32 per warp
+    launch_staged<64, 128, 2, 4>,    // 3: 32x32 per warp
+    launch_staged<256, 64, 8, 2>,    // 4: 32x32 per warp
+    launch_staged<128, 64, 2, 2>,    // 5: 64x32 per warp
+    launch_staged<64, 64, 2, 1>,     // 6: 32x64 per warp
+    launch_staged<128, 128, 2, 4>,   // 7: 64x32 per warp
+    launch_staged<128, 128, 2, 2>,   // 8: 64x64 per warp
+    launch_staged<256, 64, 4, 2>,    // 9: 64x32 per warp
+    launch_staged<64, 128, 1, 4>,    // 10: 64x32 per warp
+    launch_staged<256, 128, 4, 2>,   // 11: 64x64 per warp
+};
+constexpr int kNumTileConfigs = sizeof(kTileConfigs) / sizeof(kTileConfigs[0]);
+
+// Fastest measured configuration per shape class, with the uint4 loads. Against the T4 rule (0 for K > 64, else 1)
+// this cuts conv time by about 8%: aligned 3x3 layers gain from larger warp tiles (64x64 for K > 64, 64x32 for
+// K = 64), 1x1 layers (aligned when C % 32 == 0) from smaller M tiles with more blocks, and the C = 3 stem (generic
+// gather) from 64x64 tiles. A 512-thread 256x128 tile no longer launches (registers), so it is not in the table.
+int tile_config_for(const ConvParams& p) {
+    static const char* forced = std::getenv("TENSOR_TILE_CONFIG");
+    if (forced) {
+        int i = std::atoi(forced);
+        return (i >= 0 && i < kNumTileConfigs) ? i : 0;
+    }
+    if (p.k == 1) return 10;
+    if (p.C % 32 != 0) return 2;
+    return p.K > 64 ? 8 : 5;
+}
+#endif
+
 // Host launcher. Tensor Core execution here is deliberately restricted to FP16 storage:
 // FP32 mode must not silently round its inputs and weights to half precision.
 template <typename T>
@@ -389,49 +445,9 @@ void launch_conv_tensor(const ConvParams& p, const T* in, const T* w, const T* b
         CUDA_CHECK(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, device));
         if (major < 7 || (major == 7 && minor < 5))
             throw std::runtime_error("--conv tensor requires a GPU with compute capability 7.5 or newer");
-
-        const long long M = (long long)p.B * p.OH * p.OW;
-        if (p.K > 64) {
-            // Sixteen warps cover 128x128. Each still owns a 32x32 tile, keeping
-            // accumulator registers per thread bounded while reusing staged A/W
-            // across four warp rows and four warp columns.
-            constexpr int block_rows = 128, block_cols = 128;
-            constexpr int warps_m = 4, warps_n = 4;
-            const dim3 block(warps_m * warps_n * 32);
-            const dim3 grid(static_cast<unsigned>((M + block_rows - 1) / block_rows),
-                            static_cast<unsigned>((p.K + block_cols - 1) / block_cols));
-            if (p.k == 3 && p.C > 0 && p.C % 32 == 0) {
-                LAUNCH((conv_tensor_staged_fp16_kernel<block_rows, block_cols, warps_m, warps_n, true>), grid, block, p,
-                       reinterpret_cast<const __half*>(in), reinterpret_cast<const __half*>(w),
-                       reinterpret_cast<const __half*>(bias), reinterpret_cast<const __half*>(skip),
-                       reinterpret_cast<__half*>(out));
-            } else {
-                LAUNCH((conv_tensor_staged_fp16_kernel<block_rows, block_cols, warps_m, warps_n, false>), grid, block, p,
-                       reinterpret_cast<const __half*>(in), reinterpret_cast<const __half*>(w),
-                       reinterpret_cast<const __half*>(bias), reinterpret_cast<const __half*>(skip),
-                       reinterpret_cast<__half*>(out));
-            }
-        } else {
-            // 64-channel output layers grow along M instead of N, avoiding
-            // padded output channels while reusing each staged weight tile
-            // across four warp rows.
-            constexpr int block_rows = 128, block_cols = 64;
-            constexpr int warps_m = 4, warps_n = 2;
-            const dim3 block(warps_m * warps_n * 32);
-            const dim3 grid(static_cast<unsigned>((M + block_rows - 1) / block_rows),
-                            static_cast<unsigned>((p.K + block_cols - 1) / block_cols));
-            if (p.k == 3 && p.C > 0 && p.C % 32 == 0) {
-                LAUNCH((conv_tensor_staged_fp16_kernel<block_rows, block_cols, warps_m, warps_n, true>), grid, block, p,
-                       reinterpret_cast<const __half*>(in), reinterpret_cast<const __half*>(w),
-                       reinterpret_cast<const __half*>(bias), reinterpret_cast<const __half*>(skip),
-                       reinterpret_cast<__half*>(out));
-            } else {
-                LAUNCH((conv_tensor_staged_fp16_kernel<block_rows, block_cols, warps_m, warps_n, false>), grid, block, p,
-                       reinterpret_cast<const __half*>(in), reinterpret_cast<const __half*>(w),
-                       reinterpret_cast<const __half*>(bias), reinterpret_cast<const __half*>(skip),
-                       reinterpret_cast<__half*>(out));
-            }
-        }
+        kTileConfigs[tile_config_for(p)](p, reinterpret_cast<const __half*>(in), reinterpret_cast<const __half*>(w),
+                                          reinterpret_cast<const __half*>(bias), reinterpret_cast<const __half*>(skip),
+                                          reinterpret_cast<__half*>(out));
         CUDA_CHECK(cudaGetLastError());
 #endif
     }

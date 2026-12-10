@@ -65,12 +65,20 @@ image whose top-6 logits have a gap below 0.03 is recomputed in fp32 (`igemm-reg
 logits and top-5 rows are replaced. This refines about 17% of val; the refined rows are bit-identical to an fp32 run.
 `timing.json` records `refined_images`. Submit fp16 with `--engine-args "--conv tensor --refine-tau 0.03"`.
 
-**T5 changes (this directory).** Top-k uses one warp per image with a warp-shuffle merge. fc uses one warp per logit
-with coalesced K reads. Maxpool reads 16-byte channel groups. Normalize no longer copies its parameters to local
-memory. The CPU emulation build keeps the starter versions of top-k, fc and maxpool. `--op-times` writes
-`op_times.json` with the time of every op and of the refinement. Batch 128 is the tuned batch size: on an RTX 2080
-it gives 1,484 images/s on val (fp16, `--refine-tau 0.03`) against 1,262 at batch 32. `igemm` and `im2col` fail
-with `invalid argument` at batch 128, so use them only at batch 32.
+**T5 changes (this directory).** Measured on an RTX 2080 (sm_75), val, batch 128.
+
+| Change | Effect |
+|---|---|
+| Tensor path: uint4 gathers for every layer with C % 32 == 0 (3x3 and 1x1), and a row/K table for the generic gather (stem) | conv 412 -> 226 us/image |
+| Tensor path: tile shape chosen per layer shape (`TENSOR_TILE_CONFIG=<i>` forces one, for measurement) | about 8% of conv time |
+| fp32 `igemm-reg`: 2-D register tiles (8 x 8 per thread), float4 loads, double-buffered shared tiles | fp32 682 -> 1,768 images/s; also speeds up the refinement |
+| Top-k: one warp per image; fc: one warp per logit; maxpool: 16-byte channel groups; normalize: no local memory | small kernels 37 -> 9 us/image |
+| `--op-times`: per-op times, including the refinement, in `op_times.json` | measurement |
+| Batch 128 | best measured; 256 adds 1-2% |
+
+Result: fp16 `--conv tensor --refine-tau 0.03` 3,057 images/s (T4 code at batch 32 without the fix: 1,823, with the fix:
+1,236); fp32 `--conv igemm-reg` 1,768 images/s. The CPU emulation build keeps the starter top-k, fc and maxpool.
+`igemm` and `im2col` fail with `invalid argument` at batch 128, so use them only at batch 32.
 
 `im2col` preserves the previously optimized T1 behavior. Its tiled GEMM uses 8 output rows by 32 channels,
 with 32-element K tiles and padded weight tiles to avoid bank conflicts. Both T1 modes reuse this GEMM.

@@ -9,6 +9,8 @@
 #include "cuda_compat.h"
 #include "manifest.h"
 
+template <typename T> class Engine;
+
 enum class ConvMode { Direct, Im2colNaive, Im2colTiled, Im2col, Igemm, IgemmReg, Tensor };
 ConvMode parse_conv_mode(const std::string& s);
 
@@ -19,6 +21,7 @@ struct TimingResult {
     int images = 0, batch = 0, iters = 0, warmup = 0;
     std::string device, precision, conv_mode;
     bool emulation = false;
+    int refined = 0;                     // images recomputed in fp32 in the last timed iteration
 };
 
 template <typename T>
@@ -39,6 +42,13 @@ public:
     void dump(const std::string& outdir) const;
 
     int image_count() const { return n_images_; }
+
+    // fp16 near-tie refinement. fp16 drift moves a gap between two logits by up to about 0.03, so an image whose top-5
+    // ranks are closer than that can come out in a different order than the fp32 reference. After every pass, each
+    // image with a gap below tau among its top k+1 logits is recomputed by the fp32 refiner engine.
+    void set_refiner(Engine<float>* refiner, float tau) { refiner_ = refiner; refine_tau_ = tau; }
+    // recompute images d_images[rows[i]] and overwrite rows rows[i] of d_logits and d_top5
+    void refine_rows(const uint8_t* d_images, const std::vector<int>& rows, float* d_logits, int* d_top5);
 
 private:
     struct Buf {
@@ -64,6 +74,13 @@ private:
     T* d_scratch_ = nullptr;          // im2col scratch
     size_t scratch_elems_ = 0;
     std::vector<Buf> bufs_;           // parallel to m_.tensors
+
+    Engine<float>* refiner_ = nullptr;
+    float refine_tau_ = 0.f;
+    int* d_flags_ = nullptr;          // near-tie flag per image of the set
+    int* d_rows_ = nullptr;           // refiner: index list of the images to recompute
+    size_t rows_capacity_ = 0;
+    int refine_near_ties();           // returns the number of images recomputed
 
     T* tensor_ptr(const std::string& name, int b0) const;    // pointer for a batch starting at image b0 (storage type T)
     float* logits_ptr(int b0) const;                         // fp32 logits, full-set buffer

@@ -92,6 +92,8 @@ Engine<T>::~Engine() {
     if (d_weights_) cudaFree(d_weights_);
     if (d_images_) cudaFree(d_images_);
     if (d_scratch_) cudaFree(d_scratch_);
+    if (d_flags_) cudaFree(d_flags_);
+    if (d_rows_) cudaFree(d_rows_);
 }
 
 template <typename T>
@@ -245,6 +247,7 @@ void Engine<T>::run(int warmup, int iters, TimingResult& tr) {
     for (int it = 0; it < warmup + iters; ++it) {
         CUDA_CHECK(cudaEventRecord(start));
         for (int b0 = 0; b0 < n_images_; b0 += batch_) forward_batch(b0, std::min(batch_, n_images_ - b0));
+        if (refiner_) tr.refined = refine_near_ties();
         CUDA_CHECK(cudaEventRecord(stop));
         CUDA_CHECK(cudaEventSynchronize(stop));
         float ms = 0.f;
@@ -257,6 +260,42 @@ void Engine<T>::run(int warmup, int iters, TimingResult& tr) {
     std::sort(sorted.begin(), sorted.end());
     tr.median_ms = sorted.empty() ? 0.f : sorted[sorted.size() / 2];
     tr.images_per_s = tr.median_ms > 0 ? n_images_ / (tr.median_ms / 1000.0) : 0.0;
+}
+
+// ------------------------------------------------------------------------------------------------ fp16 refinement
+template <typename T>
+int Engine<T>::refine_near_ties() {
+    int k = 0;
+    for (const auto& op : m_.ops) if (op.type == OpType::TopK) k = op.topk;
+    if (!d_flags_) CUDA_CHECK(cudaMalloc(&d_flags_, (size_t)n_images_ * sizeof(int)));
+    launch_near_ties(n_images_, m_.num_classes, k, refine_tau_, logits_ptr(0), d_flags_);
+    std::vector<int> flags(n_images_);
+    CUDA_CHECK(cudaMemcpy(flags.data(), d_flags_, flags.size() * sizeof(int), cudaMemcpyDeviceToHost));
+    std::vector<int> rows;
+    for (int i = 0; i < n_images_; ++i) if (flags[i]) rows.push_back(i);
+    refiner_->refine_rows(d_images_, rows, logits_ptr(0), top5_ptr(0));
+    return (int)rows.size();
+}
+
+template <typename T>
+void Engine<T>::refine_rows(const uint8_t* d_images, const std::vector<int>& rows, float* d_logits, int* d_top5) {
+    if (rows.empty()) return;
+    if (!d_images_) CUDA_CHECK(cudaMalloc(&d_images_, (size_t)batch_ * img_bytes_));   // gather buffer, one batch
+    if (rows.size() > rows_capacity_) {
+        if (d_rows_) cudaFree(d_rows_);
+        rows_capacity_ = rows.size();
+        CUDA_CHECK(cudaMalloc(&d_rows_, rows_capacity_ * sizeof(int)));
+    }
+    CUDA_CHECK(cudaMemcpy(d_rows_, rows.data(), rows.size() * sizeof(int), cudaMemcpyHostToDevice));
+    const size_t logit_bytes = bufs_[m_.tensor_index.at("logits")].elems_per_img * sizeof(float);
+    const size_t top5_bytes = bufs_[m_.tensor_index.at("top5")].elems_per_img * sizeof(int);
+    for (size_t r0 = 0; r0 < rows.size(); r0 += batch_) {
+        int Bc = (int)std::min(rows.size() - r0, (size_t)batch_);
+        launch_copy_rows(d_images_, nullptr, d_images, d_rows_ + r0, img_bytes_, Bc);
+        forward_batch(0, Bc);
+        launch_copy_rows(d_logits, d_rows_ + r0, logits_ptr(0), nullptr, logit_bytes, Bc);
+        launch_copy_rows(d_top5, d_rows_ + r0, top5_ptr(0), nullptr, top5_bytes, Bc);
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ outputs
@@ -285,6 +324,10 @@ void Engine<T>::write_outputs(const std::string& outdir, const TimingResult& tr)
     j["iter_ms"] = tr.iter_ms;
     j["median_ms"] = tr.median_ms;
     j["images_per_s"] = tr.images_per_s;
+    if (refiner_) {
+        j["refine_tau"] = refine_tau_;
+        j["refined_images"] = tr.refined;
+    }
     std::ofstream f(join(outdir, "timing.json"));
     f << j.dump(1) << "\n";
 }

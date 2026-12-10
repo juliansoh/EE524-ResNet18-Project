@@ -52,6 +52,10 @@ template <typename T> void launch_avgpool(int B, int HW, int C, const T* in, T* 
 // the fc layer writes fp32 logits in every build (the category rule: logits stay fp32); top-k reads them
 template <typename T> void launch_fc(int B, int K, int N, const T* in, const T* W, const T* bias, float* out);
 void launch_topk(int B, int N, int k, const float* logits, int* out);
+// fp16 near-tie refinement (refine.cu): flag images whose top k+1 logits have a gap below tau, and copy rows by index
+// (a null index list means rows 0, 1, 2, ...)
+void launch_near_ties(int B, int N, int k, float tau, const float* logits, int* flags);
+void launch_copy_rows(void* dst, const int* dst_idx, const void* src, const int* src_idx, size_t row_bytes, int rows);
 
 // scratch size (elements) that each im2col path needs for a given conv shape
 inline size_t im2col_scratch_elems(const ConvParams& p) {

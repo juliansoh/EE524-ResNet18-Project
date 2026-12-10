@@ -2,14 +2,18 @@
 //
 //   engine --pack DIR --set {val|dev|debug} --out OUTDIR [--batch B] [--precision fp32|fp16]
 //          [--conv direct|im2col-naive|im2col-tiled|im2col|igemm|igemm-reg|tensor] [--iters N] [--warmup W] [--dump] [--print-graph]
+//          [--refine-tau T]
 //
 // Writes OUTDIR/logits.bin (N x 1000 float32), OUTDIR/top5.bin (N x 5 int32) and OUTDIR/timing.json.
 // With --dump also writes OUTDIR/dump/<tensor>.bin for every manifest tensor (the set must fit in one batch).
+// --refine-tau T (fp16 only): recompute in fp32 (igemm-reg) every image whose top-6 logits have a gap below T.
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <type_traits>
 
 #include "cuda_compat.h"
 #include "executor.h"
@@ -24,13 +28,15 @@ namespace {
 struct Args {
     std::string pack, set = "dev", out = "out", precision = "fp32", conv = "direct";
     int batch = 32, iters = 1, warmup = 0;
+    float refine_tau = 0.f;
     bool dump = false, print_graph = false;
 };
 
 void usage() {
     std::fprintf(stderr,
                  "usage: engine --pack DIR --set {val|dev|debug} --out OUTDIR [--batch B] [--precision fp32|fp16]\n"
-                 "              [--conv direct|im2col-naive|im2col-tiled|im2col|igemm|igemm-reg|tensor] [--iters N] [--warmup W] [--dump] [--print-graph]\n");
+                 "              [--conv direct|im2col-naive|im2col-tiled|im2col|igemm|igemm-reg|tensor] [--iters N] [--warmup W] [--dump] [--print-graph]\n"
+                 "              [--refine-tau T]\n");
 }
 
 Args parse(int argc, char** argv) {
@@ -51,6 +57,7 @@ Args parse(int argc, char** argv) {
         else if (k == "--warmup") a.warmup = std::stoi(need("--warmup"));
         else if (k == "--dump") a.dump = true;
         else if (k == "--print-graph") a.print_graph = true;
+        else if (k == "--refine-tau") a.refine_tau = std::stof(need("--refine-tau"));
         else if (k == "-h" || k == "--help") { usage(); std::exit(0); }
         else { std::fprintf(stderr, "unknown argument %s\n", k.c_str()); usage(); std::exit(2); }
     }
@@ -62,6 +69,15 @@ template <typename T>
 int run_engine(const Manifest& m, const Args& a) {
     Engine<T> eng(m, a.pack, a.batch, parse_conv_mode(a.conv));
     eng.load_images(a.set);
+    std::unique_ptr<Engine<float>> refiner;
+    if (a.refine_tau > 0.f) {
+        if (std::is_same<T, float>::value) {
+            std::fprintf(stderr, "--refine-tau needs --precision fp16\n");
+            return 2;
+        }
+        refiner = std::make_unique<Engine<float>>(m, a.pack, a.batch, ConvMode::IgemmReg);
+        eng.set_refiner(refiner.get(), a.refine_tau);
+    }
     if (a.dump && eng.image_count() > a.batch) {
         std::fprintf(stderr, "--dump needs the whole set in one batch; set --batch %d or larger\n", eng.image_count());
         return 2;

@@ -3,6 +3,10 @@
   "WorkspaceRootPath": "E:\\Dev\\EE524-ResNet18-Project\\T4\\",
   "Documents": [
     {
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|E:\\Dev\\EE524-ResNet18-Project\\T4\\RunSubmissionPy.bat||{3B902123-F8A7-4915-9F01-361F908088D0}",
+      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:RunSubmissionPy.bat||{3B902123-F8A7-4915-9F01-361F908088D0}"
+    },
+    {
       "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|E:\\Dev\\EE524-ResNet18-Project\\T4\\src\\kernels\\tensor.cu||{8B382828-6202-11D1-8870-0000F87579D2}",
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:src\\kernels\\tensor.cu||{8B382828-6202-11D1-8870-0000F87579D2}"
     },
@@ -18,7 +22,7 @@
       "DocumentGroups": [
         {
           "DockedWidth": 200,
-          "SelectedChildIndex": 2,
+          "SelectedChildIndex": 1,
           "Children": [
             {
               "$type": "Bookmark",
@@ -26,7 +30,20 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
+              "DocumentIndex": 0,
+              "Title": "RunSubmissionPy.bat",
+              "DocumentMoniker": "E:\\Dev\\EE524-ResNet18-Project\\T4\\RunSubmissionPy.bat",
+              "RelativeDocumentMoniker": "RunSubmissionPy.bat",
+              "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T4\\RunSubmissionPy.bat",
+              "RelativeToolTip": "RunSubmissionPy.bat",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAACfAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000614|",
+              "WhenOpened": "2026-12-13T18:43:41.439Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
               "Title": "RunCheckPy.bat",
               "DocumentMoniker": "E:\\Dev\\EE524-ResNet18-Project\\T4\\RunCheckPy.bat",
               "RelativeDocumentMoniker": "RunCheckPy.bat",
@@ -38,13 +55,13 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 0,
+              "DocumentIndex": 1,
               "Title": "tensor.cu",
               "DocumentMoniker": "E:\\Dev\\EE524-ResNet18-Project\\T4\\src\\kernels\\tensor.cu",
               "RelativeDocumentMoniker": "src\\kernels\\tensor.cu",
               "ToolTip": "E:\\Dev\\EE524-ResNet18-Project\\T4\\src\\kernels\\tensor.cu",
               "RelativeToolTip": "src\\kernels\\tensor.cu",
-              "ViewState": "AgIAAK4AAAAAAAAAAAAAAAYAAABhAAAAAAAAAA==",
+              "ViewState": "AgIAAK4AAAAAAAAAAAAAAMwAAABMAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
               "WhenOpened": "2026-12-08T01:31:51.293Z",
               "EditorCaption": ""

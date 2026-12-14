@@ -305,6 +305,18 @@
     .bar-row strong { text-align: right; font-size: 25px; color: var(--cp-accent); }
     .chart-label { font-size: 12px; color: var(--cp-text-muted); letter-spacing: 1px; margin: 32px 0 22px; }
     .compact .card { padding: 14px 20px; font-size: 17px; font-weight: 650; }
+    .transition-layout { display: grid; grid-template-columns: .72fr 1.28fr; gap: 24px; height: 420px; }
+    .transition-layout > .card { padding: 18px 20px; }
+    .transition-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
+    .transition-metrics .card { min-height: 112px; padding: 14px 12px; text-align: center; }
+    .transition-metrics .value { display: block; font-size: 30px; line-height: 1; font-weight: 780; color: var(--cp-accent); }
+    .transition-metrics small { display: block; margin-top: 10px; font-size: 14px; color: var(--cp-text-muted); }
+    .transition-change { display: grid; gap: 10px; margin-top: 18px; }
+    .transition-change p { font-size: 16px; line-height: 1.35; }
+    .transition-change strong { color: var(--cp-accent); }
+    .transition-code { height: 420px; overflow: hidden; }
+    .transition-code h3 { margin-bottom: 8px; }
+    .transition-code .code-line { font-size: 12px; line-height: 13.5px; }
     .placeholder { display: grid; grid-template-columns: 300px 1fr; gap: 36px; }
     .tier-block { min-height: 340px; padding: 30px; border-radius: 16px; background: var(--cp-accent-hover); color: var(--cp-accent-fg); }
     .tier-block strong { display: block; font-size: 96px; letter-spacing: -3px; }
@@ -695,26 +707,90 @@ Source: Final_Report/T1-epoch2.pdf, pages 1-10; T1/src/kernels/conv_im2col.cu:6-
         <aside class="notes" hidden>Matched normal runs: Tesla T4 FP32 dev500 batch32, one warm-up, three timed passes. Medians: naive 28,828.35 ms; E1 2,816.21 ms; E2 2,579.55 ms. Median-derived speedup: 11.18x. All have 100% top-1 agreement, finite logits and consistent top-5; max/mean logit errors 3.433e-5 / 2.595e-6. Development PASS is not full-validation qualification. Epoch 2 uses channel-warp lowering for eligible channel alignment; the RGB stem retains elementwise lowering. Explicit stem scratch is 235,929,600 bytes (225 MiB).</aside>
       </section>
 
-      <section class="slide" data-tier="T2" data-source="Intentionally reserved; no results asserted." hidden>
-        <p class="eyebrow">T2 / placeholder</p><h2>Implicit GEMM</h2>
-        <div class="placeholder"><div class="tier-block"><strong>T2</strong><span>CONTENT PENDING</span></div><div class="reserved">
-          <div class="card"><span class="pill">01</span>Design change and implementation diagram</div>
-          <div class="card"><span class="pill">02</span>Matched comparison with T1</div>
-          <div class="card"><span class="pill">03</span>Key analysis and validation status</div>
-        </div></div>
-        <div class="takeaway"><strong>Reserved</strong><p>Add only verified design, measurements, and the tier-specific takeaway.</p></div>
-        <aside class="notes" hidden>User-requested placeholder. Report Section 2.2 is pending. No T2 performance claims are included here.</aside>
+      <section class="slide code-slide" data-tier="T2" data-source="T1/T2 final matches / T2/src/kernels/conv_igemm.cu:63-117" hidden>
+        <p class="eyebrow">T1 -&gt; T2 / 1 of 2</p><h2>Implicit GEMM removes the im2col buffer</h2>
+        <div class="transition-layout">
+          <div>
+            <div class="card">
+              <span class="pill">DESIGN CHANGE</span>
+              <div class="transition-change">
+                <p><strong>Before:</strong> materialize <code>A[M,Kdim]</code>, then launch GEMM.</p>
+                <p><strong>After:</strong> gather NHWC input values directly in the K loop.</p>
+                <p><strong>Reuse:</strong> broadcast activation values with <code>__shfl_sync</code> across <code>WR</code> pixels.</p>
+              </div>
+            </div>
+            <div class="transition-metrics" aria-label="T1 to T2 throughput comparison">
+              <div class="card"><span class="value">188.7</span><small>T1 img/s</small></div>
+              <div class="card"><span class="value">272.1</span><small>T2 img/s</small></div>
+              <div class="card"><span class="value">1.44x</span><small>throughput</small></div>
+            </div>
+          </div>
+          <div class="card code-panel transition-code">
+            <h3>conv_igemm.cu / lines 63-117<span>direct gather | double-buffered W | warp broadcast</span></h3>
+            <code class="code-block" aria-label="T2 implicit-gather and warp-reuse source">
+              <span class="code-line highlight" data-line="63">    for (int k0 = 0; k0 &lt; Kdim; k0 += kTileK, buf ^= 1) {</span>
+              <span class="code-line comment" data-line="64">        // Implicit im2col: gather A[m_r][k0 + lane] from the input.</span>
+              <span class="code-line" data-line="65">        float a[WR];</span>
+              <span class="code-line" data-line="66">        if (ALIGNED) {</span>
+              <span class="code-line" data-line="67">            const int tap = k0 / p.C;</span>
+              <span class="code-line" data-line="68">            const int ci = k0 - tap * p.C + lane;</span>
+              <span class="code-line highlight" data-line="69">            a[r] = to_f32(in[img_base[r] + ((long long)iy * p.W + ix) * p.C + ci]);</span>
+              <span class="code-line" data-line="70">        }</span>
+              <span class="code-omission" aria-label="Unaligned decode omitted">        ...</span>
+              <span class="code-line" data-line="98">        for (int j = tid; j &lt; kTileN * kTileK; j += kWarps * 32)</span>
+              <span class="code-line" data-line="104">            tileW[buf][wn][wk] = to_f32(W[(long long)(col0 + wn) * Kdim + k0 + wk]);</span>
+              <span class="code-line" data-line="109">        for (int kk = 0; kk &lt; kTileK; ++kk) {</span>
+              <span class="code-line highlight" data-line="110">            const float w = tileW[buf][lane][kk];</span>
+              <span class="code-line highlight" data-line="113">            acc[r] += __shfl_sync(0xffffffffu, a[r], kk) * w;</span>
+              <span class="code-line" data-line="114">        }</span>
+            </code>
+          </div>
+        </div>
+        <div class="takeaway"><strong>T1 -&gt; T2 result</strong><p>188.7 to 272.1 images/s: 1.44x throughput; median runtime 2649.97 to 1837.27 ms.</p></div>
+        <aside class="notes" hidden>Source: T2/src/kernels/conv_igemm.cu lines 63-117 and matched dev500 batch32 FP32 checks. T1 is 188.7 images/s and 2649.97 ms median. Final T2 epoch-2 is 272.1 images/s and 1837.27 ms median. This is a 1.44x throughput increase and 30.7 percent median-runtime reduction. T2 gathers activation values directly from NHWC input, uses warp-shuffle broadcasts to reuse activation values across WR pixels, and double-buffers the weight tile. Correctness: PASS and 100 percent top-1 agreement in the captured run.</aside>
       </section>
 
-      <section class="slide" data-tier="T3" data-source="Intentionally reserved; no results asserted." hidden>
-        <p class="eyebrow">T3 / placeholder</p><h2>Register-tiled implicit GEMM</h2>
-        <div class="placeholder"><div class="tier-block"><strong>T3</strong><span>CONTENT PENDING</span></div><div class="reserved">
-          <div class="card"><span class="pill">01</span>Per-thread reuse and register-tile design</div>
-          <div class="card"><span class="pill">02</span>Performance versus resource tradeoffs</div>
-          <div class="card"><span class="pill">03</span>Key analysis and validation status</div>
-        </div></div>
-        <div class="takeaway"><strong>Reserved</strong><p>Add only verified design, measurements, and the tier-specific takeaway.</p></div>
-        <aside class="notes" hidden>User-requested placeholder. Report Section 2.3 is pending. No T3 performance claims are included here.</aside>
+      <section class="slide code-slide" data-tier="T3" data-source="T2/T3 final matches / T3/src/kernels/conv_igemm.cu:73-173" hidden>
+        <p class="eyebrow">T2 -&gt; T3 / 2 of 2</p><h2>K4 1D blocktiling reuses each weight across TM pixels</h2>
+        <div class="transition-layout">
+          <div>
+            <div class="card">
+              <span class="pill">DESIGN CHANGE</span>
+              <div class="transition-change">
+                <p><strong>Stage:</strong> cooperative A and W slices in shared memory.</p>
+                <p><strong>Reuse:</strong> one register weight feeds <code>TM</code> consecutive pixels.</p>
+                <p><strong>Shape tuning:</strong> <code>BM/TM = 64/8</code>, <code>32/8</code>, or <code>16/4</code>.</p>
+              </div>
+            </div>
+            <div class="transition-metrics" aria-label="T2 to T3 throughput comparison">
+              <div class="card"><span class="value">272.1</span><small>T2 img/s</small></div>
+              <div class="card"><span class="value">461.5</span><small>T3 img/s</small></div>
+              <div class="card"><span class="value">1.70x</span><small>throughput</small></div>
+            </div>
+          </div>
+          <div class="card code-panel transition-code">
+            <h3>conv_igemm.cu / lines 73-173<span>K4 slice | A/W shared memory | per-shape BM</span></h3>
+            <code class="code-block" aria-label="T3 K4 blocktiling and per-shape dispatch source">
+              <span class="code-line highlight" data-line="73">    for (int k0 = 0; k0 &lt; Kdim; k0 += kBK) {</span>
+              <span class="code-line comment" data-line="74">        // ---- A tile: implicit im2col gather</span>
+              <span class="code-line" data-line="90">            As[r * kBK + kc] = a;</span>
+              <span class="code-line comment" data-line="104">        // ---- W tile: k-contiguous (coalesced) global loads</span>
+              <span class="code-line" data-line="104">            Bs[nl * (kBK + 1) + kc] = to_f32(W[(long long)(col0 + nl) * Kdim + k0 + kc]);</span>
+              <span class="code-line" data-line="114">        #pragma unroll</span>
+              <span class="code-line highlight" data-line="114">        for (int dot = 0; dot &lt; kBK; ++dot) {</span>
+              <span class="code-line highlight" data-line="115">            const float w = Bs[tx * (kBK + 1) + dot];</span>
+              <span class="code-line" data-line="116">            #pragma unroll</span>
+              <span class="code-line highlight" data-line="118">                acc[r] += As[(ty * TM + r) * kBK + dot] * w;</span>
+              <span class="code-omission" aria-label="Epilogue and launch setup omitted">        ...</span>
+              <span class="code-line" data-line="148">    if (blocks(64) &gt;= 4 * sms) return 64;</span>
+              <span class="code-line" data-line="149">    if (blocks(32) &gt;= 2 * sms) return 32;</span>
+              <span class="code-line" data-line="150">    return 16;</span>
+              <span class="code-line" data-line="171">    const dim3 grid((M + BM - 1) / BM, (p.K + kBN - 1) / kBN);</span>
+            </code>
+          </div>
+        </div>
+        <div class="takeaway"><strong>T2 -&gt; T3 result</strong><p>272.1 to 461.5 images/s: 1.70x throughput; median runtime 1837.27 to 1083.32 ms.</p></div>
+        <aside class="notes" hidden>Source: T3/src/kernels/conv_igemm.cu lines 73-173 and matched dev500 batch32 FP32 checks. T2 epoch-2 is 272.1 images/s and 1837.27 ms median. T3 is 461.5 images/s and 1083.32 ms median. This is 1.70x throughput and 41.0 percent median-runtime reduction. T3 stages A and W slices, steps through kBK 8, and one weight register feeds TM output-pixel accumulators. pick_bm selects BM 64, 32, or 16 based on estimated blocks per SM. The current K4 implementation does not yet add double buffering or vector loads.</aside>
       </section>
 
       <section class="slide" data-tier="T4" data-source="Report pp. 5-7; Section 2.4.1, Table VI" hidden>

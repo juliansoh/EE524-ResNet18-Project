@@ -1,0 +1,623 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.7in,headheight=15pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage{amsmath,array,booktabs,tabularx}
+\usepackage{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{enumitem,fancyhdr}
+\usepackage{hyperref}
+\definecolor{navy}{HTML}{15334E}
+\definecolor{teal}{HTML}{087F8C}
+\definecolor{pale}{HTML}{EAF6F6}
+\definecolor{orange}{HTML}{B85C13}
+\definecolor{cream}{HTML}{FFF4E8}
+\definecolor{muted}{HTML}{536675}
+\hypersetup{colorlinks=true,linkcolor=teal,urlcolor=teal,
+  pdftitle={T1-epoch2},
+  pdfsubject={A plain-language walkthrough from elementwise to warp-per-patch im2col lowering}}
+\DisableLigatures{encoding=T1,family=lmtt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{navy}\textbf{T1-epoch2}}
+\fancyhead[R]{\small\color{muted}One warp prepares one patch}
+\fancyfoot[L]{\footnotesize\color{muted}Standalone learning guide; not part of the final report}
+\fancyfoot[R]{\small\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist[itemize]{leftmargin=1.5em,itemsep=3pt,topsep=3pt}
+\setlist[enumerate]{leftmargin=1.7em,itemsep=4pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.18}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\page}[1]{\clearpage\section{#1}}
+\newcommand{\lead}[1]{{\large\color{teal}\textbf{#1}}\par}
+\newtcolorbox{idea}[1][The main idea]{colback=pale,colframe=teal,
+  title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+  left=9pt,right=9pt,top=6pt,bottom=6pt}
+\newtcolorbox{caution}[1][Do not mix these up]{colback=cream,colframe=orange,
+  title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+  left=9pt,right=9pt,top=6pt,bottom=6pt}
+\lstset{language=C++,basicstyle=\ttfamily\fontsize{8}{10}\selectfont,
+  keywordstyle=\color{teal}\bfseries,commentstyle=\color{muted},
+  stringstyle=\color{orange},numbers=left,numberstyle=\tiny\color{muted},
+  numbersep=6pt,xleftmargin=16pt,frame=single,rulecolor=\color{teal!35},
+  backgroundcolor=\color{black!2},breaklines=true,columns=fullflexible,
+  keepspaces=true,showstringspaces=false,tabsize=4,
+  aboveskip=7pt,belowskip=7pt}
+
+\begin{document}
+{\Huge\bfseries\color{navy}T1-epoch2\par}
+{\Large From elementwise to warp-per-patch lowering\par}
+{\color{muted}A plain-language companion to T1-epoch1, using the current
+T1 CUDA source. Prepared December 13, 2026.\par}
+
+\section{The change in one sentence}
+\lead{Keep the faster multiplication; make preparing its ingredients
+less repetitive.}
+
+In the epoch-one guide, global memory was the supply room and shared
+memory was the GEMM team's workbench. Epoch two improves an earlier job:
+preparing the patch lists that the GEMM team will use.
+
+\begin{tabularx}{\textwidth}{@{}YY@{}}
+\toprule
+\textbf{Epoch 1: one worker copies one entry} &
+\textbf{Epoch 2: one team prepares one patch}\\
+\midrule
+Each lowering thread decodes where its one entry belongs, finds the
+input value, copies it, then finishes. &
+A warp stays with one patch. Its 32 lanes work through that patch's
+channels and filter positions, keeping useful coordinates along the way.\\
+\bottomrule
+\end{tabularx}
+
+\begin{idea}[What changes, and what does not?]
+\textbf{Changed:} the lowering kernel and its thread-to-patch assignment
+for channel-aligned shapes.
+
+\textbf{Unchanged:} the contents and layout of the global patch matrix A,
+the shared-memory tiled GEMM, its $8\times32\times32$ tiling, bias,
+optional residual addition, ReLU, and final output storage.
+\end{idea}
+
+\begin{center}
+\begin{tabular}{c}
+Input image in global memory, stored NHWC\\
+$\downarrow$\\
+\textbf{Epoch 1:} elementwise lowering\\
+\textbf{Epoch 2:} warp-per-patch lowering, when eligible\\
+$\downarrow$\\
+\textbf{Same global matrix A}: one complete patch per row\\
+$\downarrow$\\
+\textbf{Same shared-memory tiled GEMM}\\
+$\downarrow$\\
+Final output in global memory
+\end{tabular}
+\end{center}
+
+\textbf{Scope.} This guide explains the FP32 GPU path selected by
+\code{--conv im2col}, compared with \code{--conv im2col-tiled}.
+It is a separate learning document, not a new final-report section.
+Small numerical examples are teaching examples, not measured workloads.
+Code excerpts preserve original source line numbers.
+
+\page{What is the lowering step actually copying?}
+\lead{Turn each image patch into a numbered shopping list.}
+
+A convolution needs a patch of input values for each output position.
+Lowering copies that patch into a row of A, in a predictable order.
+The later GEMM multiplies this row by filter coefficients.
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Name & Meaning in this code\\
+\midrule
+$B,H,W,C$ & Input batch, height, width, channels.\\
+$OH,OW$ & Output height and width.\\
+$k,s,p$ & Filter width/height, stride, and spatial padding.\\
+$M=B\cdot OH\cdot OW$ & Number of patches, including every image in the batch.\\
+$K_d=k\cdot k\cdot C$ & Entries per patch; named \code{Kdim} in the launcher.\\
+\code{m} & Which patch row of A to prepare.\\
+\code{kh}, \code{kw}, \code{ci} & Filter row, filter column, input channel.\\
+\bottomrule
+\end{tabularx}
+
+For patch \code{m}, the destination entry is:
+\[
+A[m,\,(kh\cdot k+kw)C+ci].
+\]
+The row lists \textbf{all channels of one filter position}, then all
+channels of the next filter position:
+\[
+\underbrace{(0,0):c_0,\ldots,c_{C-1}}_{\text{first filter position}},
+\quad
+\underbrace{(0,1):c_0,\ldots,c_{C-1}}_{\text{next filter position}},
+\quad\ldots
+\]
+
+\begin{idea}[Why the channel direction matters]
+NHWC means channels are next to one another in global memory. For one
+fixed input pixel, channel 6 follows channel 5. Letting neighboring lanes
+copy neighboring channels therefore preserves contiguous loads and stores.
+\end{idea}
+
+\textbf{A real shape to keep in mind.} For the representative
+\code{l1b0_conv1} operation, batch 32 and output $56\times56$ give
+$M=100352$. A $3\times3$ filter with 64 input channels gives $K_d=576$.
+Each of the 100352 rows contains 576 values.
+
+The input coordinates are:
+\[
+iy=oy\cdot s+kh-p,\qquad ix=ox\cdot s+kw-p.
+\]
+If either coordinate is outside the input image, lowering writes zero.
+This is the convolution's spatial padding, not the GEMM tile's edge padding.
+
+\begin{caution}[Lowering is not the dot product]
+This kernel copies input values or writes padding zeros. It does not read
+filter weights, add bias, multiply operands, or produce the final
+convolution output. Both epochs still materialize A in global memory.
+\end{caution}
+
+\page{First, follow the original one-entry worker}
+\lead{The old kernel finds its place from scratch for every copied value.}
+
+Source: \path{T1/src/kernels/conv_im2col.cu}, lines 6--19.
+\begin{lstlisting}[firstnumber=6,label={lst:old-lowering},
+  caption={Elementwise lowering used by epoch one.}]
+    long long Kdim = (long long)p.k * p.k * p.C;
+    long long M = (long long)p.B * p.OH * p.OW;
+    long long i = blockIdx.x * (long long)blockDim.x + threadIdx.x;
+    if (i >= M * Kdim) return;
+    long long m = i / Kdim, kk = i % Kdim;
+    int ci = (int)(kk % p.C);
+    int kw = (int)((kk / p.C) % p.k);
+    int kh = (int)(kk / ((long long)p.C * p.k));
+    int ox = (int)(m % p.OW);
+    int oy = (int)((m / p.OW) % p.OH);
+    int b = (int)(m / ((long long)p.OW * p.OH));
+    int iy = oy * p.s + kh - p.p, ix = ox * p.s + kw - p.p;
+    bool valid = (iy >= 0 && iy < p.H && ix >= 0 && ix < p.W);
+    A[i] = valid ? in[(((long long)b * p.H + iy) * p.W + ix) * p.C + ci] : from_f32<T>(0.0f);
+\end{lstlisting}
+
+\begin{enumerate}
+\item \textbf{Choose one destination: lines 6--9.}
+There are $M K_d$ entries. Each thread owns one flat index \code{i}.
+\item \textbf{Decode the patch and its ingredient: lines 10--13.}
+Division and remainder recover patch row \code{m} and the patch's
+\code{kh}, \code{kw}, \code{ci}.
+\item \textbf{Decode the image position: lines 14--17.}
+Recover the batch image, output coordinates, and matching input coordinates.
+\item \textbf{Copy once: lines 18--19.}
+Read the input if valid, otherwise write zero. This thread is finished.
+\end{enumerate}
+
+For a 576-entry patch, 576 different threads each perform their own
+coordinate decoding. Many of those threads are rediscovering the same
+patch and spatial position.
+
+\begin{caution}[The old copying was already coalescing-friendly]
+For the aligned 64-channel example, neighboring old threads also copy
+neighboring channels. The saved lowering captures show \textbf{four
+global-load sectors/request in both epochs}. Epoch two is not repairing
+the naive GEMM's 16.49-sectors/request problem; epoch one already addressed
+that separate GEMM issue.
+\end{caution}
+
+The source reveals repeated indexing work. It does not establish an
+exact hardware division-instruction count: the compiler can transform
+these expressions.
+
+\page{Give a warp one whole patch}
+\lead{Thirty-two workers stay with the same shopping list.}
+
+Source: \path{T1/src/kernels/conv_im2col_t1.cu}, lines 16--29.
+\begin{lstlisting}[firstnumber=16,label={lst:warp-mapping},
+  caption={Assign a patch to a warp and decode its location.}]
+template <typename T>
+__global__ void im2col_channel_warp_kernel(ConvParams p, const T* __restrict__ in, T* __restrict__ A) {
+    const int lane = threadIdx.x % 32;
+    // Eight warps per 256-thread block map to eight consecutive output pixels.
+    const long long m = (long long)blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
+    const long long M = (long long)p.B * p.OH * p.OW;
+    if (m >= M) return;
+
+    // Decode the patch row into the image and output coordinates once per lane.
+    const int ox = (int)(m % p.OW);
+    const int oy = (int)((m / p.OW) % p.OH);
+    const int b = (int)(m / ((long long)p.OW * p.OH));
+    // A is [B * OH * OW, k * k * C], with patch order (kh, kw, channel).
+    const long long row = m * p.k * p.k * p.C;
+\end{lstlisting}
+
+The launch has \textbf{256 threads in a one-dimensional block}. Divide
+the thread number by 32 to find its warp; take the remainder to find
+its lane inside that warp.
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+Block & Thread numbers & Warp within block & Patch \code{m}\\
+\midrule
+0 & 0--31 & 0 & 0\\
+0 & 32--63 & 1 & 1\\
+0 & 224--255 & 7 & 7\\
+1 & 0--31 & 0 & 8\\
+1 & 224--255 & 7 & 15\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{idea}[One thread to follow]
+Block 0, thread 133 has \code{lane=5} and warp number 4, so it helps
+prepare patch \code{m=4}. Its neighbors in threads 128--159 prepare
+the same patch, but copy different channels.
+\end{idea}
+
+Lines 25--27 decode \code{m} once per lane, outside the patch loops.
+Line 29 finds the start of that patch's row in A. The thread keeps
+these values while copying multiple entries.
+
+\textbf{No broadcast is hidden here.} All 32 lanes compute their own
+copy of the same patch coordinates. There is no \code{__shfl_sync}
+and no single leader distributing coordinates. The saving comes from
+reusing each lane's coordinates, not calculating them only once per warp.
+
+\page{Walk the filter positions and channel strips}
+\lead{Everyone handles one channel, then the team advances by 32 channels.}
+
+Source: tiled file, lines 30--44.
+\begin{lstlisting}[firstnumber=30,label={lst:warp-copy},
+  caption={Copy the patch without changing its stored order.}]
+    for (int kh = 0; kh < p.k; ++kh) {
+        const int iy = oy * p.s + kh - p.p;
+        for (int kw = 0; kw < p.k; ++kw) {
+            const int ix = ox * p.s + kw - p.p;
+            // Preserve convolution padding: an out-of-image patch value is zero.
+            const bool valid = iy >= 0 && iy < p.H && ix >= 0 && ix < p.W;
+            const long long dst = row + ((long long)kh * p.k + kw) * p.C;
+            // Each lane copies its channel, then advances by one warp width.
+            for (int ci = lane; ci < p.C; ci += 32) {
+                A[dst + ci] = valid ? in[(((long long)b * p.H + iy) * p.W + ix) * p.C + ci]
+                                    : from_f32<T>(0.0f);
+            }
+        }
+    }
+}
+\end{lstlisting}
+
+\begin{enumerate}
+\item \textbf{Choose a filter row: lines 30--31.}
+\code{iy} stays the same while this lane visits that row's filter columns.
+\item \textbf{Choose a filter column: lines 32--36.}
+Find \code{ix}, decide whether that input pixel exists, and find the
+start of its channel group in A.
+\item \textbf{Copy channel strips: lines 38--40.}
+Lane 5 copies channels 5, 37, 69, and so on, stopping before \code{C}.
+Every strip keeps neighboring lanes on neighboring addresses.
+\end{enumerate}
+
+For \textbf{64 channels}, one filter position takes two rounds:
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Round & Lane 0 & Lane 5 & Lane 30 & Lane 31\\
+\midrule
+First: \code{ci=lane} & 0 & 5 & 30 & 31\\
+Second: \code{ci=lane+32} & 32 & 37 & 62 & 63\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{idea}[The complete patch still gets copied]
+A $3\times3$, 64-channel patch has nine filter positions and two
+channel strips per position. Each lane writes $9\cdot2=18$ entries.
+The warp writes $32\cdot18=576$ entries: exactly one complete row of A.
+\end{idea}
+
+There is no shared-memory array or block barrier in this lowering
+kernel. Lanes write separate destinations; they do not need another
+lane's partial result. The launcher's later GEMM consumes the completed
+global matrix in execution order.
+
+\page{Follow actual numbers through one patch}
+\lead{The destination list is identical; only the workers preparing it change.}
+
+For this \textbf{teaching example}, use one $3\times3$ input image with
+64 channels, a $3\times3$ filter, stride 1 and padding 1. The output is
+also $3\times3$, so $M=9$ and $K_d=576$.
+
+Give each input entry an easy-to-read value:
+\[
+in[y,x,c]=1000y+100x+c.
+\]
+These values illustrate copying only, not convolution results.
+
+\subsection*{Follow block 0, thread 133: lane 5, patch 4}
+For patch \code{m=4}:
+\[
+ox=4\bmod3=1,\quad oy=\lfloor4/3\rfloor\bmod3=1,\quad b=0,
+\qquad row=4\cdot576=2304.
+\]
+This is the center output pixel. At filter position \code{kh=1,kw=2}:
+\[
+iy=1+1-1=1,\qquad ix=1+2-1=2,
+\]
+\[
+dst=2304+(1\cdot3+2)\cdot64=2624.
+\]
+
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+Lane 5's round & Channel & Input flat index & Destination and value\\
+\midrule
+First & 5 & $5\cdot64+5=325$ & $A[2629]=1205$\\
+Second & 37 & $5\cdot64+37=357$ & $A[2661]=1237$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Here $5=1\cdot3+2$ is the input pixel's flattened spatial index.
+The two destination entries are 32 places apart because this is one
+lane's work across two strips. Within either strip, neighboring lanes
+write neighboring entries.
+
+\subsection*{Now move to the padded top-left output}
+Patch \code{m=0} has \code{ox=oy=0}. At \code{kh=0,kw=0},
+the input coordinates are $(-1,-1)$, outside the image.
+Lane 5 writes $A[5]=0$ and $A[37]=0$ without reading those
+out-of-bounds input addresses.
+
+At \code{kh=1,kw=1}, the input pixel is $(0,0)$ and is valid:
+lane 5 writes $A[261]=5$ and $A[293]=37$.
+
+\begin{caution}[Zero is part of the patch, not a missing entry]
+Invalid spatial positions must explicitly write zeros into A. Leaving
+those entries unwritten could let old scratch-buffer contents enter
+the next dot product. The new kernel preserves the old padding behavior.
+\end{caution}
+
+\page{Choose the right path, and handle the last block}
+\lead{The faster organizer is selected only for the shapes its launcher allows.}
+
+The executor passes \code{false} for \code{--conv im2col-tiled}
+and \code{true} for \code{--conv im2col}.
+Source: \path{T1/src/executor.cu}, lines 193--194.
+\begin{lstlisting}[firstnumber=193,label={lst:dispatch},
+  caption={The two modes share a launcher, but select different lowering.}]
+                    case ConvMode::Im2colTiled: launch_conv_im2col_t1<T>(p, in, w, bias, skip, out, d_scratch_, false); break;
+                    case ConvMode::Im2col: launch_conv_im2col_t1<T>(p, in, w, bias, skip, out, d_scratch_, true); break;
+\end{lstlisting}
+
+Source: tiled file, lines 124--140.
+\begin{lstlisting}[firstnumber=124,label={lst:launcher},
+  caption={Shape gate, original fallback, and unchanged GEMM launch.}]
+    long long Kdim = (long long)p.k * p.k * p.C;
+    long long M = (long long)p.B * p.OH * p.OW;
+    // --conv im2col: use warp lowering only for channel-aligned shapes.
+    if (use_channel_warp && p.C >= 32 && p.C % 32 == 0) {
+        LAUNCH(im2col_channel_warp_kernel<T>, grid1d(M, kDefaultBlock / 32), dim3(kDefaultBlock), p, in, scratchA);
+    } else {
+        // --conv im2col-tiled always uses this original elementwise lowering.
+        // --conv im2col also uses it for the RGB stem and other unaligned shapes.
+        // The launcher and im2col_kernel are defined in conv_im2col.cu.
+        launch_im2col_elementwise<T>(p, in, scratchA);
+    }
+    CUDA_CHECK(cudaGetLastError());
+    // Both modes use the same tiled GEMM and fused epilogue.
+    const dim3 block(kTileN, kTileM);
+    const dim3 grid((unsigned)((p.K + kTileN - 1) / kTileN), (unsigned)((M + kTileM - 1) / kTileM));
+    LAUNCH(gemm_tiled_epilogue_kernel<T>, grid, block, M, p.K, Kdim, (const T*)scratchA, w, bias, skip, out, p.epi);
+    CUDA_CHECK(cudaGetLastError());
+\end{lstlisting}
+
+With \code{--conv im2col}, $C=64,96,128$ qualify; $C=3$ and
+$C=48$ use the original lowering. The RGB stem therefore remains
+elementwise. These are the current dispatch rules, not a claim that
+every other channel count is mathematically impossible to support.
+
+\textbf{Why the grid uses eight, not 256.}
+\code{kDefaultBlock=256}; each block has eight warps and prepares eight
+patches. \code{grid1d(M,8)} means $\lceil M/8\rceil$ blocks, not
+eight threads per block. The actual block still contains 256 threads.
+
+\begin{idea}[The nine-patch example needs two blocks]
+Block 0 handles patches 0--7. In block 1, warp 0 handles patch 8;
+warps 1--7 have \code{m>=M} and return at line 22. All lanes in one
+warp share \code{m}, and this lowering kernel has no block barriers.
+Do not copy this early return into the barrier-using GEMM kernel.
+\end{idea}
+
+\page{What work disappears, and what remains?}
+\lead{Fewer workers redo the bookkeeping; the shopping list is not shorter.}
+
+Return to the \textbf{actual representative shape}:
+\[
+M=32\cdot56\cdot56=100352,\qquad K_d=3\cdot3\cdot64=576.
+\]
+Both lowering launches use 256 threads per block. Their assignments differ:
+
+\begin{tabularx}{\textwidth}{@{}Yrr@{}}
+\toprule
+Source-level launch/work count & Epoch 1 & Epoch 2\\
+\midrule
+Lowering blocks & 225792 & 12544\\
+Launched threads & 57802752 & 3211264\\
+Entries written per thread & 1 & 18\\
+Entries written to A & 57802752 & 57802752\\
+Bytes occupied by FP32 A & 231211008 & 231211008\\
+\bottomrule
+\end{tabularx}
+
+There are $225792/12544=18$ times fewer blocks for this shape.
+The mapping also uses 18 times fewer launched threads, with each thread
+doing 18 entries instead of one. These counts do \textbf{not} imply an
+18-times speedup.
+
+\begin{idea}[Where the source-level saving comes from]
+\begin{itemize}
+\item Patch coordinates and the row base are computed once per lane,
+then reused across its 18 entries.
+\item \code{iy} is outside the \code{kw} and \code{ci} loops;
+\code{ix}, validity and \code{dst} are outside the \code{ci} loop.
+\item Channels are generated by \code{ci += 32}, rather than decoding
+each new flat entry back into \code{kh}, \code{kw}, and \code{ci}.
+\end{itemize}
+\end{idea}
+
+\textbf{Fewer blocks does not mean fewer kernel launches.}
+Both paths still launch one lowering kernel followed by one tiled GEMM
+per convolution. The source reduces repeated indexing and changes
+thread/block scheduling work; the saved timing does not isolate how
+much of the gain comes from each effect.
+
+\begin{caution}[What epoch two does not remove]
+A still occupies global scratch memory. Lowering still writes every
+patch entry, including duplicated overlapping input values and padding
+zeros. GEMM still reads A and uses the same shared operand tiles.
+Removing explicit A materialization is a later implicit-GEMM idea,
+not this epoch's change.
+\end{caution}
+
+The old-to-new block ratio depends on patch size and channel count;
+18 is for this $3\times3$, 64-channel example. It is not a universal
+constant of the warp-per-patch algorithm.
+
+\page{Check the optimization against saved measurements}
+\lead{The targeted copy step gets faster; GEMM stays about the same.}
+
+These are saved \textbf{NCU-instrumented} measurements on Tesla T4,
+FP32, dev, batch 32, one iteration and no warm-up. The representative
+operation is the same \code{l1b0_conv1} in both captures.
+No new GPU run was performed for this guide.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Representative duration & Epoch 1 & Epoch 2\\
+\midrule
+Lowering & 2.662528 ms & 1.011104 ms\\
+Tiled GEMM & 7.550528 ms & 7.580320 ms\\
+Lowering + GEMM & 10.213056 ms & 8.591424 ms\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Lowering is \textbf{$2.63\times$ faster}. The two-stage operation takes
+\textbf{15.88\% less time}, not $2.63\times$ less time, because GEMM is
+still most of its cost. The roughly 0.4\% GEMM difference does not
+establish a regression without repeated captures; its algorithm is unchanged.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Representative lowering metric & Epoch 1 & Epoch 2\\
+\midrule
+Global-load requests & 1763584 & 1763584\\
+Global-load sectors & 7054336 & 7054336\\
+Global-load sectors/request & 4.00 & 4.00\\
+Registers/thread & 28 & 54\\
+Achieved occupancy & 88.92\% & 79.38\%\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{caution}[Faster does not require every counter to look better]
+The lowering kernel is faster despite higher register use and lower
+occupancy. Its measured load requests and sectors are identical.
+This supports a bookkeeping/work-assignment explanation, not a claim
+of fewer input-load transactions or improved sectors/request.
+It does not measure the exact number of indexing instructions removed.
+\end{caution}
+
+\textbf{Use matching capture coverage.}
+Epoch one contains 40 launches; epoch two contains 45. Summing only
+the common first 40 gives:
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Common-prefix instrumented sum & Epoch 1 & Epoch 2\\
+\midrule
+Lowering kernels & 21.367552 ms & 10.151360 ms\\
+All kernels & 135.079488 ms & 123.412704 ms\\
+\bottomrule
+\end{tabular}
+\end{center}
+That is $2.10\times$ faster summed lowering and 8.64\% less summed
+kernel time. Coverage is 19 convolution pairs, normalization and
+maxpool, not the complete inference graph. Sums exclude inter-kernel gaps.
+Evidence: \path{Final_Report/T1_Nsight_Comparison.json}.
+
+\page{Confirm the answer and keep the two epochs straight}
+\lead{Same patch contents, same multiplication, less preparation time.}
+
+The combined checker transcript supplies a separate, normal engine
+comparison: Tesla T4, FP32, dev500, batch 32, one warm-up and three timed
+passes.
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Path & Median engine time & Images/s\\
+\midrule
+Epoch 1: \code{--conv im2col-tiled} & 2816.21 ms & 177.5\\
+Epoch 2: \code{--conv im2col} & 2579.55 ms & 193.8\\
+\bottomrule
+\end{tabular}
+\end{center}
+The recorded medians give a \textbf{$1.092\times$ engine speedup},
+or \textbf{8.40\% less time}. These are the matched combined-transcript
+runs, not a promise that every run gives the same throughput.
+
+Both report \textbf{OVERALL: PASS}, 100\% top-1 agreement with the
+reference logits, finite logits, and top-5 outputs consistent with their
+own logits. The reported maximum/mean absolute logit errors are
+$3.433\times10^{-5}$ and $2.595\times10^{-6}$.
+These are development-set checks, not full-validation certification.
+
+\begin{idea}[The distinction to remember]
+\textbf{Epoch 1 improves the multiplication:}
+cooperative global loads $\to$ shared-memory tiles $\to$ reused operands.
+
+\textbf{Epoch 2 improves preparing A:}
+one warp stays with a patch $\to$ coordinates are reused across copies
+$\to$ the same tiled GEMM receives the same patch layout.
+\end{idea}
+
+\subsection*{Quick source and evidence map}
+{\small
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Source and original lines & What to inspect\\
+\midrule
+\path{conv_im2col.cu}: 6--19 & Old one-entry lowering.\\
+\path{conv_im2col_t1.cu}: 16--29 & Warp/lane mapping and patch coordinates.\\
+\path{conv_im2col_t1.cu}: 30--44 & Patch loops, channel strips, padding.\\
+\path{conv_im2col_t1.cu}: 124--140 & Shape gate, fallback, same tiled GEMM.\\
+\path{executor.cu}: 193--194 & Mode selection, false versus true.\\
+\path{kernels.h}: 35--37 & 256-thread default and grid rounding.\\
+\bottomrule
+\end{tabularx}
+}
+Kernel files are under \path{T1/src/kernels/}; the executor is under
+\path{T1/src/}, and the header under \path{T1/include/}.
+CPU emulation uses direct convolution, not this GPU lowering/GEMM path.
+
+Checker evidence: \path{T1/T1-CombinedOutput-Transcript.txt}, lines 20--52.
+Profile evidence: \path{Final_Report/T1_Nsight_Comparison.json}, whose
+source captures are under \path{T4/ncu-profile_reports/}:
+{\small
+\begin{itemize}
+\item \path{Final-project-T1-im2col-tiled-Batch32.ncu-repz}
+\item \path{Final-project-T1-im2col-8x32-epoch2.ncu-repz}
+\end{itemize}
+}
+The complete epoch-two capture contains one elementwise stem lowering
+and 19 warp-per-patch lowerings. The shorter common-prefix comparison
+above deliberately excludes its five additional launches.
+
+\textbf{Remember:} same shopping list, fewer repeated directions, same
+shared-memory multiplication, same final answers within the recorded checks.
+\end{document}

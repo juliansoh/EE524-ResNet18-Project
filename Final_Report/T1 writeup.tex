@@ -1,0 +1,1309 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.7in,headheight=15pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,array,booktabs,tabularx}
+\usepackage{xcolor,tikz}
+\usetikzlibrary{arrows.meta,positioning,matrix,fit,backgrounds,calc}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{enumitem,fancyhdr}
+\usepackage{hyperref}
+\definecolor{navy}{HTML}{15334E}
+\definecolor{teal}{HTML}{087F8C}
+\definecolor{lightteal}{HTML}{EAF6F6}
+\definecolor{orange}{HTML}{B85C13}
+\definecolor{lightorange}{HTML}{FFF4E8}
+\definecolor{ink}{HTML}{243746}
+\definecolor{muted}{HTML}{536675}
+\hypersetup{colorlinks=true,linkcolor=teal,urlcolor=teal,
+ pdftitle={T1 writeup},pdfsubject={A visual guide to explicit im2col and tiled GEMM in the T1 source}}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{navy}\textbf{T1 WRITEUP}}
+\fancyhead[R]{\small\color{muted}From convolution to CUDA}
+\fancyfoot[L]{\footnotesize\color{muted}Source-grounded learning companion}
+\fancyfoot[R]{\small\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist[itemize]{leftmargin=1.5em,itemsep=3pt,topsep=3pt}
+\setlist[enumerate]{leftmargin=1.7em,itemsep=4pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\page}[1]{\clearpage\section{#1}}
+\newcommand{\lead}[1]{{\large\color{teal}\textbf{#1}}\par}
+\newtcolorbox{idea}[1][Key idea]{colback=lightteal,colframe=teal,
+ title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+ left=9pt,right=9pt,top=6pt,bottom=6pt}
+\newtcolorbox{caution}[1][Keep this distinction]{colback=lightorange,colframe=orange,
+ title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+ left=9pt,right=9pt,top=6pt,bottom=6pt}
+\lstdefinestyle{cuda}{
+ language=C++,basicstyle=\ttfamily\fontsize{8}{10}\selectfont,
+ keywordstyle=\color{teal}\bfseries,commentstyle=\color{muted},
+ stringstyle=\color{orange},numbers=left,numberstyle=\tiny\color{muted},
+ numbersep=8pt,xleftmargin=15pt,frame=single,rulecolor=\color{teal!35},
+ backgroundcolor=\color{black!2},breaklines=true,breakatwhitespace=false,
+ columns=fullflexible,keepspaces=true,showstringspaces=false,
+ aboveskip=7pt,belowskip=7pt,tabsize=4}
+\lstset{style=cuda}
+\tikzset{
+ stage/.style={draw=teal,fill=lightteal,rounded corners=2mm,
+ text width=10.4cm,align=center,minimum height=0.92cm,font=\small},
+ arrow/.style={-{Stealth[length=2.2mm]},thick,draw=teal},
+ cell/.style={draw=white,minimum width=0.82cm,minimum height=0.62cm,
+ align=center,font=\small},
+ labelbox/.style={draw=teal,fill=lightteal,rounded corners,align=center,
+ minimum height=0.8cm,font=\small}}
+
+\begin{document}
+\thispagestyle{empty}
+{\color{teal}\rule{\textwidth}{2pt}}
+\vspace{0.25in}
+{\Huge\bfseries\color{navy}T1 writeup\par}
+\vspace{0.12in}
+{\LARGE A visual guide to im2col\\and shared-memory tiling\par}
+\vspace{0.18in}
+{\large Theory $\longrightarrow$ worked examples $\longrightarrow$ your CUDA code\par}
+\vspace{0.1in}
+{\color{muted}Based on the current T1 source, inspected December 10, 2026.\par}
+\vspace{0.18in}
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.32cm]
+\node[stage] (input) {\textbf{Input image}\\NHWC tensor in global memory};
+\node[stage,below=of input] (lower) {\textbf{Stage 1: im2col}\\Copy each input patch into one row of matrix $A$};
+\node[stage,below=of lower] (gemm) {\textbf{Stage 2: GEMM}\\Multiply patch rows by logical filter columns};
+\node[stage,below=of gemm] (epi) {\textbf{Fused epilogue inside GEMM}\\Bias + optional residual + optional ReLU};
+\node[stage,below=of epi] (output) {\textbf{Output tensor}\\One value per output position and output channel};
+\draw[arrow] (input)--(lower);
+\draw[arrow] (lower)--(gemm);
+\draw[arrow] (gemm)--(epi);
+\draw[arrow] (epi)--(output);
+\end{tikzpicture}
+\end{center}
+
+\begin{idea}[What you should understand by the end]
+How convolution becomes matrix multiplication; why stored filter rows act
+as logical columns; which CUDA thread loads or computes each value; how
+shared-memory tiles create reuse; and why padding and barriers matter.
+\end{idea}
+
+\textbf{Reading route.}
+Start with the mathematics and memory model, then follow the lowering and
+naive GEMM code. The pre-warp/post-warp comparison explains the two T1
+epochs and their recorded performance. Continue with tiled GEMM,
+optimization evidence, and the final source index.
+
+\textbf{Scope.} This is a teaching companion, not a replacement for the final
+report. Small numerical examples are illustrative, not measured project
+results. No new GPU timings or profiling measurements are claimed.
+
+\page{Start with an ordinary convolution}
+\lead{One output value is a dot product over one input patch.}
+
+Use one image, one input channel, a $2\times2$ filter, stride 1,
+padding 0, and no bias for now:
+\[
+X=\begin{bmatrix}1&2&3\\4&5&6\\7&8&9\end{bmatrix},
+\qquad
+F_0=\begin{bmatrix}1&0\\0&-1\end{bmatrix}.
+\]
+There are four valid filter positions. Each position selects a patch:
+\begin{center}
+\begin{tikzpicture}
+\foreach \x/\y/\a/\b/\c/\d/\lab in
+ {0/0/1/2/4/5/{top left},3.6/0/2/3/5/6/{top right},
+  0/-2.1/4/5/7/8/{bottom left},3.6/-2.1/5/6/8/9/{bottom right}} {
+ \node[cell,fill=teal!20] at (\x,\y) {\a};
+ \node[cell,fill=teal!20] at (\x+0.85,\y) {\b};
+ \node[cell,fill=teal!20] at (\x,\y-0.65) {\c};
+ \node[cell,fill=teal!20] at (\x+0.85,\y-0.65) {\d};
+ \node[font=\small\color{muted}] at (\x+0.425,\y-1.22) {\lab};
+}
+\end{tikzpicture}
+\end{center}
+
+For the top-left patch, multiply matching entries and add:
+\[
+1(1)+2(0)+4(0)+5(-1)=-4.
+\]
+Repeat for every position:
+\[
+Y_0=
+\begin{bmatrix}
+1-5 & 2-6\\
+4-8 & 5-9
+\end{bmatrix}
+=
+\begin{bmatrix}-4&-4\\-4&-4\end{bmatrix}.
+\]
+
+\begin{idea}[What changes when you add channels?]
+For several input channels, the patch includes \emph{all} channels at
+every filter location. One output channel has one filter spanning that
+entire patch. A second output channel has a second set of weights, applied
+to the same patch.
+\end{idea}
+
+\textbf{Output size.} With symmetric padding and unit dilation:
+\[
+OH=\left\lfloor\frac{H+2p-k}{s}\right\rfloor+1,\qquad
+OW=\left\lfloor\frac{W+2p-k}{s}\right\rfloor+1.
+\]
+Here $H=W=3$, $k=2$, $s=1$, $p=0$, so $OH=OW=2$.
+The kernels receive $OH$ and $OW$ in \code{ConvParams}; they do not
+recompute these formulas.
+
+\textbf{Terminology note.} The source uses the usual deep-learning
+``convolution'' convention: the filter is applied as stored, without a
+spatial reversal. Strictly, this operation is cross-correlation.
+
+\page{im2col and the row-by-column question}
+\lead{Flatten the patches. Keep the arithmetic unchanged.}
+
+The four patches become four rows:
+\[
+A=
+\underbrace{\begin{bmatrix}
+1&2&4&5\\
+2&3&5&6\\
+4&5&7&8\\
+5&6&8&9
+\end{bmatrix}}_{\text{4 output positions}\ \times\ \text{4 patch values}}.
+\]
+For a symbolic filter
+$\begin{bmatrix}a&b\\c&d\end{bmatrix}$, one output is:
+\[
+\underbrace{\begin{bmatrix}1&2&4&5\end{bmatrix}}_{1\times4}
+\underbrace{\begin{bmatrix}a\\b\\c\\d\end{bmatrix}}_{4\times1}
+=\underbrace{\begin{bmatrix}a+2b+4c+5d\end{bmatrix}}_{1\times1}.
+\]
+
+\begin{idea}[Yes: it is row $\boldsymbol{\times}$ column multiplication]
+Your code stores each filter as a contiguous \emph{row}, but accesses it
+as a logical column of the transposed weight matrix. A physical transpose
+is unnecessary. A dot product of two stored rows computes exactly that
+row-by-column result.
+\end{idea}
+
+Add a second filter $F_1$ whose four weights are all 1:
+\[
+W_{\rm stored}=
+\begin{bmatrix}1&0&0&-1\\1&1&1&1\end{bmatrix},
+\qquad
+W_{\rm stored}^{T}=
+\begin{bmatrix}1&1\\0&1\\0&1\\-1&1\end{bmatrix}.
+\]
+Now all outputs are obtained together:
+\[
+\underbrace{A}_{4\times4}
+\underbrace{W_{\rm stored}^{T}}_{4\times2}
+=
+\underbrace{\begin{bmatrix}
+-4&12\\-4&16\\-4&24\\-4&28
+\end{bmatrix}}_{Y:\ 4\text{ positions}\times2\text{ channels}}.
+\]
+
+\textbf{Direct link to the code:}
+\begin{lstlisting}[numbers=none]
+// Mathematical meaning of the reduction, not literal source syntax:
+Y[m][n] += A[m][kk] * W[n][kk];
+\end{lstlisting}
+\code{W[n][kk]} is element \code{[kk][n]} of the \emph{logical}
+transpose. Ordinary multiplication of a $1\times4$ row by another
+$1\times4$ row is not defined; the displayed stored rows are dot-product
+operands, not an instruction to multiply two row matrices directly.
+
+\clearpage
+\subsection{What exactly is kk?}
+\lead{It selects a matching pair inside one patch and one filter.}
+
+\begin{idea}[Think of kk as a cursor]
+\code{kk} moves across a flattened input patch and its flattened filter
+together. At each step, the kernel multiplies the two values at that
+position and adds the product to the same output accumulator.
+\end{idea}
+
+Its range is \textbf{0 through $K_{\rm dim}-1$}, where:
+\[
+K_{\rm dim}=
+\text{filter height}\times\text{filter width}\times\text{input channels}.
+\]
+For the square filters in this source, that is \code{p.k * p.k * p.C}.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Index & What it selects\\
+\midrule
+\code{m} & Which input patch / output position\\
+\code{n} & Which filter / output channel\\
+\code{kk} & Which matching pair of values inside that patch and filter\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Example: one input channel.} Use the same patch and symbolic
+filter as on the preceding page:
+\[
+\text{Patch}=\begin{bmatrix}1&2\\4&5\end{bmatrix},
+\qquad
+\text{Filter}=\begin{bmatrix}a&b\\c&d\end{bmatrix}.
+\]
+\[
+\begin{array}{c|cccc}
+\text{Flattened patch}&1&2&4&5\\
+\text{Flattened filter}&a&b&c&d\\\hline
+kk&0&1&2&3
+\end{array}
+\qquad K_{\rm dim}=2\cdot2\cdot1=4.
+\]
+
+\begin{center}
+\begin{tabular}{c c c l}
+\toprule
+$kk$ & Patch value & Filter weight & Contribution\\
+\midrule
+0 & 1 & $a$ & $1\times a$\\
+1 & 2 & $b$ & $2\times b$\\
+2 & 4 & $c$ & $4\times c$\\
+3 & 5 & $d$ & $5\times d$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The actual naive-GEMM reduction uses:
+\begin{lstlisting}[numbers=none]
+for (long long kk = 0; kk < Kdim; ++kk)
+    acc += to_f32(a[kk]) * to_f32(w[kk]);
+\end{lstlisting}
+Here the code variable \code{a} points to the selected patch row;
+\code{w} points to the selected filter row. The symbolic filter weights
+$a,b,c,d$ in the example are just labels, not those pointer variables.
+
+\[
+acc=\text{bias}+1a+2b+4c+5d.
+\]
+\textbf{Throughout this loop, $m$ and $n$ stay fixed.}
+Only $kk$ changes: the thread is calculating one output value, not
+moving to a new patch or output channel.
+
+\clearpage
+\subsection{kk with multiple input channels}
+\lead{The cursor walks through channels before moving to the next pixel.}
+
+Suppose a $2\times2$ patch has two channels. Each spatial location
+contains a pair, shown as (channel 0, channel 1):
+\[
+\begin{array}{c|cc}
+ & \text{left} & \text{right}\\\hline
+\text{top} & (1,10) & (2,20)\\
+\text{bottom} & (3,30) & (4,40)
+\end{array}
+\]
+The source uses NHWC ordering, so channel changes fastest:
+\[
+\begin{array}{c|rrrrrrrr}
+\text{Patch value}&1&10&2&20&3&30&4&40\\\hline
+kk&0&1&2&3&4&5&6&7
+\end{array}
+\]
+Now $K_{\rm dim}=2\cdot2\cdot2=8$. One filter for one output
+channel has eight matching weights, one for each of these values.
+
+\begin{center}
+\begin{tabular}{c c c c r}
+\toprule
+$kk$ & Filter row $kh$ & Filter column $kw$ & Channel $ci$ & Patch value\\
+\midrule
+0 & 0 & 0 & 0 & 1\\
+1 & 0 & 0 & 1 & 10\\
+2 & 0 & 1 & 0 & 2\\
+3 & 0 & 1 & 1 & 20\\
+4 & 1 & 0 & 0 & 3\\
+5 & 1 & 0 & 1 & 30\\
+6 & 1 & 1 & 0 & 4\\
+7 & 1 & 1 & 1 & 40\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{idea}[Follow kk = 5]
+It selects the \textbf{bottom-left spatial location, second input channel}:
+patch value 30. The kernel multiplies 30 by the weight at position 5 of
+the selected filter, then adds that product to the same accumulator.
+\end{idea}
+
+The im2col kernel recovers those coordinates from the flat index:
+\[
+ci=5\bmod2=1,\qquad
+kw=\left\lfloor5/2\right\rfloor\bmod2=0,\qquad
+kh=\left\lfloor5/(2\cdot2)\right\rfloor=1.
+\]
+All coordinates are zero-based: row 1 is the bottom row, column 0 is
+the left column, and channel 1 is the second channel.
+
+\textbf{Why the filter order must match.}
+Patch value 30 must multiply the filter weight for that same spatial
+location and input channel. Flattening the patch and filter in different
+orders would pair the wrong values and change the result.
+
+\begin{caution}[kk is not just the input-channel index]
+With one spatial tap, they coincide. With a larger filter,
+\code{kk} covers \emph{all} filter rows, filter columns and input channels.
+In this example, \code{ci} is only 0 or 1, but \code{kk} runs from 0 to 7.
+\end{caution}
+
+\page{Dimensions, channels, and flat addresses}
+\lead{Separate matrix dimensions from the names in ConvParams.}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+Symbol & Code expression & Meaning\\
+\midrule
+$M$ & \code{B * OH * OW} & All output positions, across the batch\\
+$N$ & \code{p.K} & Number of output channels / filters\\
+$K_{\rm dim}$ & \code{p.k * p.k * p.C} & Number of values in one patch\\
+$A$ & \code{A[m * Kdim + kk]} & Patch matrix: $M\times K_{\rm dim}$\\
+$W$ & \code{W[n * Kdim + kk]} & Stored filters: $N\times K_{\rm dim}$\\
+$Y$ & \code{out[m * N + n]} & Output matrix: $M\times N$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{caution}[Three different uses of ``K'']
+\code{p.k} is the spatial filter width.
+\code{p.K} is the output-channel count.
+\code{Kdim} is the dot-product length. They are not interchangeable.
+\end{caution}
+
+\textbf{NHWC means channels are adjacent in memory.}
+For an input coordinate $(b,iy,ix,ci)$:
+\[
+\text{input offset}=((bH+iy)W+ix)C+ci.
+\]
+The rightmost coordinate changes fastest. For a $2\times2$ patch with
+two channels:
+\[
+\begin{array}{c|cc}
+ & x=0 & x=1\\\hline
+y=0 & (1,10)&(2,20)\\
+y=1 & (3,30)&(4,40)
+\end{array}
+\quad\Longrightarrow\quad
+[1,\ 10,\ 2,\ 20,\ 3,\ 30,\ 4,\ 40].
+\]
+The source orders a patch by \textbf{filter row, filter column, channel}
+$(kh,kw,ci)$, not all of channel 0 followed by all of channel 1.
+Filter weights use the same order within each output channel.
+
+\textbf{Decode a patch column:}
+\[
+ci=kk\bmod C,\qquad
+kw=\left\lfloor kk/C\right\rfloor\bmod k,\qquad
+kh=\left\lfloor kk/(Ck)\right\rfloor.
+\]
+Example: $k=2$, $C=2$, $kk=5$ gives $(kh,kw,ci)=(1,0,1)$:
+the second channel at the bottom-left location, value 30 above.
+
+\textbf{Decode an output row:}
+\[
+ox=m\bmod OW,\quad
+oy=\left\lfloor m/OW\right\rfloor\bmod OH,\quad
+b=\left\lfloor m/(OW\,OH)\right\rfloor.
+\]
+Thus reshaping $Y[M][N]$ back to $[B][OH][OW][N]$ needs no
+element rearrangement: the linear order already matches.
+
+\page{The CUDA vocabulary you need}
+\lead{A tile is a reusable piece of data, not a different convolution.}
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.42cm]
+\node[stage] (g) {\textbf{Global memory: shared across blocks}\\Input, weights, materialized $A$, bias, skip, output};
+\node[stage,below=of g] (s) {\textbf{Shared memory: private to one block}\\Cooperatively loaded \code{tileA} and \code{tileW}};
+\node[stage,below=of s] (r) {\textbf{Per-thread working values}\\A thread's \code{acc}, indices, and temporary operands};
+\draw[arrow] (g)--node[right,font=\small]{load tile}(s);
+\draw[arrow] (s)--node[right,font=\small]{reuse}(r);
+\end{tikzpicture}
+\end{center}
+
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Term & Meaning in this implementation\\
+\midrule
+Thread & One worker. In tiled GEMM, one thread owns one output value.\\
+Warp & 32 threads executing together. A tiled-GEMM warp owns one output row across 32 channels.\\
+Block / CTA & A cooperating group of threads with its own shared memory and barriers.\\
+Grid & All blocks launched for one kernel.\\
+Register & A thread-private fast working location; \code{acc} is normally held in a register. Exact allocation is compiler-dependent.\\
+Barrier & \code{__syncthreads()} coordinates all threads in a block and makes prior shared writes visible to them.\\
+Coalescing & Neighboring lanes access neighboring global-memory addresses, enabling efficient memory transactions.\\
+Bank conflict & Different addresses in one shared-memory bank can serialize a warp's access.\\
+\bottomrule
+\end{tabularx}
+
+\begin{caution}[T0/global, T1/shared, T3/register are optimization labels]
+They do not describe exclusive memory use. Even naive GEMM has a private
+accumulator. T1 still uses global memory and per-thread working values;
+it adds deliberate reuse through shared tiles. T3-style register tiling
+would give a thread several output accumulators; this T1 GEMM has one.
+\end{caution}
+
+\textbf{Reading the launch syntax.}
+\code{threadIdx.x} and \code{threadIdx.y} identify a thread within its
+block. \code{blockIdx.x} and \code{blockIdx.y} identify the block.
+The launcher chooses the dimensions; the kernel uses those dimensions
+to map workers to matrix entries.
+
+\page{Baseline im2col: read the kernel line by line}
+\lead{One thread writes one entry of the patch matrix.}
+
+Source: \code{T1/src/kernels/conv_im2col.cu}, lines 4--20.
+Numbers beside listings are original source line numbers.
+\lstinputlisting[firstline=4,lastline=20,firstnumber=4]{../T1/src/kernels/conv_im2col.cu}
+
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Lines & What they do, in plain language\\
+\midrule
+4--5 & Generate the same kernel for storage type \code{T}; declare device pointers. \code{__global__} means the CPU launches a function that runs on the GPU.\\
+6--7 & Calculate patch width $K_{\rm dim}$ and number of patches $M$. The early \code{long long} cast makes the following products 64-bit.\\
+8--9 & Give this thread one flat index \code{i} in $A$. Extra threads return because the launch rounds up to whole blocks.\\
+10 & Split \code{i} into row \code{m} and patch-column \code{kk}.\\
+11--13 & Decode \code{kk} into input channel and spatial position within the filter.\\
+14--16 & Decode \code{m} into output position and image number.\\
+17 & Move from output coordinates to the corresponding input coordinates, using stride and padding.\\
+18--19 & If the input location exists, copy it; otherwise write zero.\\
+20 & End the kernel. No reduction or multiplication has happened yet.\\
+\bottomrule
+\end{tabularx}
+
+\begin{idea}[The purpose of im2col]
+It trades extra global-memory storage and copying for a regular matrix
+layout. Overlapping image patches duplicate input values in $A$.
+The later GEMM does not need to reason about image boundaries or stride.
+\end{idea}
+\code{__restrict__} tells the compiler that the relevant pointer accesses
+obey a non-aliasing contract; it does not allocate memory or create a copy.
+
+\page{Trace a real im2col thread}
+\lead{Use an actual index instead of trying to hold every symbol in mind.}
+
+Return to the $3\times3$ input and $2\times2$ filter:
+$B=C=1$, $OH=OW=2$, $M=4$, $K_{\rm dim}=4$.
+The flattened $A$ has 16 entries.
+
+\begin{center}
+\begin{tabular}{c|cccc}
+ & $kk=0$ & $kk=1$ & $kk=2$ & $kk=3$\\\hline
+$m=0$ & 1&2&4&5\\
+$m=1$ & 2&3&5&6\\
+$m=2$ & 4&5&7&8\\
+$m=3$ & 5&6&8&9
+\end{tabular}
+\end{center}
+
+\textbf{Take thread index \code{i = 13}.}
+\begin{enumerate}
+\item Line 10: \code{m = 13 / 4 = 3}, \code{kk = 13 \% 4 = 1}.
+Integer division discards the fractional part.
+\item Lines 11--13: \code{ci = 0}, \code{kw = 1}, \code{kh = 0}.
+\item Lines 14--16: \code{ox = 1}, \code{oy = 1}, \code{b = 0}.
+\item Line 17: \code{iy = 1*1 + 0 - 0 = 1};
+\code{ix = 1*1 + 1 - 0 = 2}.
+\item Line 19: input offset $=((0\cdot3+1)3+2)1+0=5$.
+Using zero-based indexing, input entry 5 is 6.
+\item The thread writes \code{A[13] = 6}, which is $A[3][1]$.
+\end{enumerate}
+
+\begin{idea}[Stride and padding only change the coordinate calculation]
+\[
+iy=oy\cdot s+kh-p,\qquad ix=ox\cdot s+kw-p.
+\]
+With stride 2, moving one output position advances the patch origin by
+two input positions. Padding subtracts from that origin, so some
+coordinates can become negative.
+\end{idea}
+
+\textbf{Padding example.} Use the same input but a $3\times3$ filter,
+stride 1, padding 1. The top-left output sees:
+\[
+\begin{bmatrix}
+0&0&0\\
+0&1&2\\
+0&4&5
+\end{bmatrix}
+\quad\longrightarrow\quad
+A[0][:]=[0,0,0,0,1,2,0,4,5].
+\]
+The zeros are written by the validity branch, not read from a physically
+padded input allocation.
+
+\textbf{Mini-check.} In the original unpadded example, \code{i = 10}
+gives $m=2$, $kk=2$, $(iy,ix)=(2,0)$ and writes 7.
+
+\page{Naive GEMM: one thread, one complete dot product}
+\lead{The patch matrix now removes all image-specific indexing.}
+
+Source: \code{conv_im2col.cu}, lines 22--36.
+\lstinputlisting[firstline=22,lastline=36,firstnumber=22]{../T1/src/kernels/conv_im2col.cu}
+
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Lines & Meaning\\
+\midrule
+22--24 & Accept matrix sizes, patch/weight pointers, bias, optional skip, output and epilogue type.\\
+25--28 & Map flat output index \code{i} to position \code{m} and output channel \code{n}. Guard rounded-up threads.\\
+29 & Point \code{a} at the first entry of patch row \code{m}.\\
+30 & Point \code{w} at the first entry of stored filter row \code{n}.\\
+31 & Start the FP32 accumulator with that output channel's bias.\\
+32 & Walk both rows with the same \code{kk}; add the matching products. This implements $A W^T$, not $A W$.\\
+33 & Add the same-position skip value only for \code{AddRelu}.\\
+34 & Apply ReLU for \code{Relu} and \code{AddRelu}; keep negative values for \code{None}.\\
+35--36 & Convert to storage type and write the output.\\
+\bottomrule
+\end{tabularx}
+
+\textbf{Numerical example.} For patch $[1,2,4,5]$, filter
+$[1,0,0,-1]$, and bias 0.5, the accumulator becomes
+$0.5+1-5=-3.5$.
+\begin{center}
+\begin{tabular}{l l}
+\toprule
+Epilogue & Result\\\midrule
+\code{None} & $-3.5$ (bias is still included)\\
+\code{Relu} & $\max(-3.5,0)=0$\\
+\code{AddRelu}, skip $=5$ & $\max(-3.5+5,0)=1.5$\\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{Why ``naive''?} Each thread independently reads its operands from
+global-memory arrays. Neighboring outputs need many of the same values,
+but the source has no explicit cooperative shared-memory reuse. Caches
+may still satisfy some requests; ``naive'' does not imply every source
+load reaches DRAM.
+
+\page{Host launchers and the three command modes}
+\lead{The file name alone does not tell you which lowering runs.}
+
+Baseline source: \code{conv_im2col.cu}, lines 38--60.
+\lstinputlisting[firstline=38,lastline=60,firstnumber=38]{../T1/src/kernels/conv_im2col.cu}
+
+\textbf{Read the launchers.}
+Lines 39--42 size the patch matrix and launch one thread per element.
+The shared helper uses 256 threads per block and ceiling division.
+Lines 47--51 first launch lowering, then naive GEMM. The dependent
+kernels are issued in order on the launch path's stream; no block-wide
+barrier can replace that kernel boundary.
+Lines 43 and 52 check launch errors; they do not prove numerical correctness.
+Lines 55--60 request compiled float and, when enabled, half specializations.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+\code{--conv} mode & Lowering & GEMM\\
+\midrule
+\code{im2col-naive} & Elementwise, in baseline file & Naive, in baseline file\\
+\code{im2col-tiled} & Same elementwise kernel & Tiled, in T1 file\\
+\code{im2col} & Channel-warp if $C\ge32$ and $C\bmod32=0$; otherwise elementwise & Same tiled GEMM\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{idea}[The exact difference between the two files]
+\code{conv_im2col.cu} supplies the reusable elementwise lowering and the
+naive GEMM path. \code{conv_im2col_t1.cu} adds channel-warp lowering,
+shared-memory tiled GEMM, and a launcher selecting the lowering method.
+The optimized file still calls the baseline file's lowering when needed.
+\end{idea}
+Executor evidence: \code{T1/src/executor.cu}, lines 190--194.
+The two tiled modes pass \code{false} and \code{true}, respectively, to
+\code{use_channel_warp}.
+
+\page{Channel-warp im2col: read the optimized lowering}
+\lead{One warp owns an entire patch; lanes divide the channels.}
+
+Source: \code{conv_im2col_t1.cu}, lines 16--44.
+\lstinputlisting[firstline=16,lastline=44,firstnumber=16]{../T1/src/kernels/conv_im2col_t1.cu}
+
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Lines & What changes relative to elementwise lowering\\
+\midrule
+18--22 & Find lane 0--31 and assign one output row to each warp. A 256-thread block owns eight rows.\\
+25--29 & Decode output position once per lane, outside the patch loops; calculate the start of this row in $A$.\\
+30--36 & Visit every filter row/column and calculate validity and the start of that tap's channel slice.\\
+38--40 & Lane \code{lane} copies channels \code{lane}, \code{lane+32}, and so on, using adjacent NHWC addresses.\\
+41--44 & End the channel, column, row loops and kernel.\\
+\bottomrule
+\end{tabularx}
+\textbf{No coordinate broadcast occurs here.} Every lane computes the same
+patch coordinates for itself. There is also no shared-memory tile in this
+lowering kernel; it copies directly into global-memory $A$.
+
+\page{Visualize the warp-to-patch assignment}
+\lead{The result is the same matrix; only the workers are rearranged.}
+
+\begin{center}
+\begin{tikzpicture}
+\node[labelbox,text width=12.8cm] (b) {256-thread block = 8 warps};
+\foreach \i in {0,...,7}{
+ \node[draw=teal,fill=lightteal,minimum width=1.52cm,
+ minimum height=1.05cm,align=center,font=\small]
+ (w\i) at (-5.6+1.6*\i,-1.35) {warp \i\\patch \i};
+}
+\draw[arrow] (b.south)--(w3.north);
+\node[font=\small\color{muted},align=center] at (0,-2.35)
+ {Patch numbers shown for block 0.\\Block 1 owns patches 8--15, and so on.};
+\end{tikzpicture}
+\end{center}
+
+For $C=64$, the channel loop at \textbf{each} filter tap is:
+\begin{center}
+\begin{tabular}{c c c c}
+\toprule
+Lane & First channel & Second channel & Location within the tap\\
+\midrule
+0 & 0 & 32 & \code{dst+0}, \code{dst+32}\\
+1 & 1 & 33 & \code{dst+1}, \code{dst+33}\\
+2 & 2 & 34 & \code{dst+2}, \code{dst+34}\\
+$\vdots$ & $\vdots$ & $\vdots$ & $\vdots$\\
+31 & 31 & 63 & \code{dst+31}, \code{dst+63}\\
+\bottomrule
+\end{tabular}
+\end{center}
+For a $3\times3$ filter and $C=64$, one patch contains $9\cdot64=576$
+values. Each lane writes $9\cdot2=18$ values. Together the 32 lanes
+write all 576 entries, without overlap.
+
+\begin{idea}[Why this mapping can help]
+Channels are contiguous in NHWC. For each channel-loop iteration, adjacent
+lanes access adjacent channels of one input pixel and adjacent entries
+of one patch row. Patch-coordinate decoding is moved outside the
+filter/channel loops instead of being repeated independently for every
+matrix entry.
+\end{idea}
+
+\textbf{Why the RGB stem takes the fallback.}
+The launcher enables this kernel only when $C\ge32$ and $C$ is divisible
+by 32. An RGB input has $C=3$, so it uses elementwise lowering even with
+\code{--conv im2col}. The guard is a design choice of this launcher,
+not a mathematical limitation of im2col.
+
+\textbf{Boundary safety.} All lanes in a warp share the same $m$. Therefore
+the row-boundary return in line 22 is uniform within each warp. This
+kernel has no \code{__syncthreads()} barrier.
+
+\page{Epoch 1 vs.\ epoch 2: what ``using warps'' means}
+\lead{Epoch 2 changes the lowering work assignment, not the GEMM.}
+
+Using your epoch naming, \textbf{epoch 1 / pre-warp} is
+\code{im2col-tiled}; \textbf{epoch 2 / post-warp} is \code{im2col}.
+The current executor preserves both paths so they can be compared.
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.4cm]
+\node[labelbox,text width=5.8cm] (pre) {\textbf{Epoch 1: pre-warp lowering}\\
+One thread $\rightarrow$ one entry of $A$\\
+\code{im2col_kernel}};
+\node[labelbox,text width=5.8cm,right=0.5cm of pre] (post)
+{\textbf{Epoch 2: warp-per-patch lowering}\\
+One warp $\rightarrow$ one complete row of $A$\\
+\code{im2col_channel_warp_kernel}};
+\node[stage,text width=12.1cm,below=0.6cm of $(pre.south)!0.5!(post.south)$]
+ (same) {\textbf{The same $A$ layout, tiled GEMM and fused epilogue}\\
+$BM=8$, $BN=32$, $BK=32$; padded shared weights};
+\draw[arrow] (pre.south)--(same.north -| pre.south);
+\draw[arrow] (post.south)--(same.north -| post.south);
+\end{tikzpicture}
+\end{center}
+
+\begin{tabularx}{\textwidth}{l X X}
+\toprule
+Aspect & Epoch 1: elementwise & Epoch 2: channel-warp\\
+\midrule
+Work ownership & Each thread copies one patch value & Each lane loops over channels and taps within one patch\\
+Decode output row & Once for each matrix entry & Once per lane, outside the patch loops\\
+Decode patch column & Divide/remainder to recover $kh,kw,ci$ & Explicit $kh,kw$ loops and \code{ci += 32}\\
+Global accesses & Adjacent $A$ entries; often adjacent input channels & Adjacent channels within a tap, for each lane group\\
+Scope & All shapes & Enabled only for $C\ge32$ and $C\bmod32=0$\\
+Scratch and GEMM & Full explicit $A$; tiled GEMM & Unchanged\\
+\bottomrule
+\end{tabularx}
+
+\begin{caution}[``Pre-warp'' does not mean the GPU previously had no warps]
+All these CUDA kernels execute in hardware warps. Epoch 2 explicitly
+organizes each warp around one patch. It does not turn on a new hardware
+execution mode. Likewise, both epochs already use shared-memory GEMM.
+\end{caution}
+
+\textbf{A concrete work-count example: $k=3$, $C=64$.}
+One patch has 576 entries. The elementwise kernel uses 576 logical
+threads for those entries; each decodes its output coordinates.
+The warp-per-patch kernel uses 32 lanes, each writing 18 entries.
+That is 32 output-coordinate decodes rather than 576, or 18 times fewer
+for this particular decoding work. The same 576 values are still copied.
+This is \emph{not} an 18-fold runtime-speedup prediction.
+
+\page{Epoch 2 performance: measured improvement}
+\lead{The saved runs show a clear end-to-end benefit from warp lowering.}
+
+The combined transcript records matched settings:
+\textbf{Tesla T4, FP32, dev set of 500 images, batch 32,
+one warmup and three timed passes}. All three modes report
+\textbf{OVERALL: PASS}.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{X r r}
+\toprule
+Path in combined transcript & Images/s & Median ms\\
+\midrule
+Naive explicit: \code{im2col-naive} & 17.3 & 28828.35\\
+Epoch 1 / pre-warp: \code{im2col-tiled} & 177.5 & 2816.21\\
+Epoch 2 / post-warp: \code{im2col} & 193.8 & 2579.55\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}
+\begin{tikzpicture}[x=0.052cm,y=1cm]
+\draw[draw=muted] (0,0)--(205,0);
+\foreach \v in {0,50,100,150,200}{
+ \draw[draw=muted] (\v,0)--(\v,-0.07);
+ \node[font=\small,anchor=north] at (\v,-0.1) {\v};
+}
+\fill[muted!65] (0,0.3) rectangle (17.3,0.72);
+\fill[orange!75] (0,1.05) rectangle (177.5,1.47);
+\fill[teal] (0,1.8) rectangle (193.8,2.22);
+\node[anchor=west,font=\small] at (19.5,0.51) {Naive: 17.3};
+\node[anchor=east,font=\small,text=white] at (175,1.26) {Pre-warp: 177.5};
+\node[anchor=east,font=\small,text=white] at (191,2.01) {Post-warp: 193.8};
+\node[font=\small\color{muted}] at (100,-0.62) {End-to-end throughput (images/s); higher is better};
+\end{tikzpicture}
+\end{center}
+
+\[
+\text{Throughput gain}=
+\left(\frac{193.8}{177.5}-1\right)100\%\approx\boxed{9.2\%}.
+\]
+\[
+\text{Runtime reduction}=
+\left(1-\frac{2579.55}{2816.21}\right)100\%\approx\boxed{8.4\%}.
+\]
+The two percentages differ because throughput is inversely related to time.
+The gain is substantial in these recorded runs, but three timed passes
+do not establish statistical significance across independent experiments.
+
+\begin{idea}[Keep the final named epoch result distinct]
+\code{T1-output-transcript-Epoch2.txt} separately records
+\textbf{192.8 images/s}, median \textbf{2593.76 ms}, and
+\textbf{OVERALL: PASS} under the same listed settings.
+That is the named epoch-2 result used in the final-report summary.
+The 193.8 value above is from the combined comparison, not a replacement
+for the final named result.
+\end{idea}
+
+\textbf{Why the code plausibly helps.}
+It amortizes coordinate decoding over more copies and makes lane/channel
+ownership explicit. Do not claim that epoch 1 was necessarily uncoalesced:
+its contiguous $A$ indices also often map to adjacent input channels.
+The transcripts measure \emph{whole-engine} improvement; without matching
+per-kernel NCU exports, they do not prove the exact lowering-only speedup
+or the contribution of each hardware mechanism.
+
+{\footnotesize Evidence: \code{T1/T1-CombinedOutput-Transcript.txt};
+\code{T1/T1-output-transcript-Epoch2.txt}.
+Another saved post-warp run, \code{T1-output-transcript.txt}, reports 188.7
+images/s; it is not a pre-warp baseline.}
+
+\page{Understand tiling with a tiny example first}
+\lead{Compute a large dot product in smaller chunks, keeping partial sums.}
+
+For teaching only, imagine tiles of $2\times2\times2$:
+two output positions, two output channels, and two reduction values per phase.
+The actual source uses $8\times32\times32$.
+
+Use the first two patch rows and both filters from Section 2:
+\[
+\begin{bmatrix}
+1&2&4&5\\2&3&5&6
+\end{bmatrix}
+\begin{bmatrix}
+1&1\\0&1\\0&1\\-1&1
+\end{bmatrix}.
+\]
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.65cm]
+\node[stage] (one) {\textbf{Phase 1: reduction entries 0 and 1}\\
+Load a $2\times2$ piece of $A$ and matching filter values.\\
+Partial outputs: $[1,\ 3]$ and $[2,\ 5]$.};
+\node[stage,below=of one] (two) {\textbf{Phase 2: reduction entries 2 and 3}\\
+Replace the shared tiles with the next pieces.\\
+New contributions: $[-5,\ 9]$ and $[-6,\ 11]$.};
+\node[stage,below=of two] (sum) {\textbf{Add into the same private accumulators}\\
+$[1,\ 3]+[-5,\ 9]=[-4,\ 12]$\\
+$[2,\ 5]+[-6,\ 11]=[-4,\ 16]$};
+\draw[arrow] (one)--(two);
+\draw[arrow] (two)--(sum);
+\end{tikzpicture}
+\end{center}
+
+During phase 1:
+\begin{itemize}
+\item The patch entries $1,2$ are reused for both output channels.
+\item The filter entries $1,0$ are reused for both output positions.
+\item The same applies to the second filter, whose entries are $1,1$.
+\end{itemize}
+Phase 2 repeats the pattern with later patch/filter values.
+
+\begin{idea}[The loop is over pieces of the reduction dimension]
+The output tile stays assigned to the same threads. The shared input
+tiles change each phase. A thread's accumulator survives across every
+phase and is written only after the whole dot product is complete.
+\end{idea}
+
+\page{Map the real output tile onto threads}
+\lead{Actual tile: 8 positions $\boldsymbol{\times}$ 32 output channels.}
+
+Source constants: \code{conv_im2col_t1.cu}, lines 50--53:
+\[
+BM=8,\qquad BN=32,\qquad BK=32.
+\]
+The block is \code{dim3(32, 8)}: 32 threads along $x$, eight along $y$,
+or 256 threads total.
+
+\begin{center}
+\begin{tikzpicture}
+\foreach \y in {0,...,7}{
+ \foreach \x in {0,...,31}{
+  \filldraw[fill=teal!15,draw=white] (\x*0.3125,-\y*0.43)
+     rectangle ++(0.3125,-0.43);
+ }
+ \node[anchor=east,font=\scriptsize] at (-0.12,-\y*0.43-0.21) {ty=\y};
+}
+\node[draw=orange,very thick,minimum width=0.3125cm,minimum height=0.43cm,
+ inner sep=0pt] at (1.71875,-1.505) {};
+\node[anchor=west,font=\small\color{orange}] at (10.15,-1.5) {thread (5,3)};
+\node[font=\small] at (5,0.5) {32 channels across: tx = 0, 1, \ldots, 31};
+\node[font=\scriptsize\color{muted}] at (5,-3.95)
+ {Each cell is one output and one thread; the outlined cell is (tx,ty) = (5,3).};
+\end{tikzpicture}
+\end{center}
+
+The source mapping, lines 67--74:
+\begin{lstlisting}[numbers=none]
+tx = threadIdx.x;       ty = threadIdx.y;
+tid = ty * 32 + tx;
+row0 = blockIdx.y * 8;  col0 = blockIdx.x * 32;
+m = row0 + ty;         n = col0 + tx;
+acc = (n < N) ? bias[n] : 0;
+\end{lstlisting}
+
+\textbf{Follow one thread throughout the next pages.}
+Choose \code{blockIdx.x = 2}, \code{blockIdx.y = 1},
+\code{tx = 5}, \code{ty = 3}, with $M\ge16$, $N\ge96$:
+\[
+row0=8,\quad col0=64,\quad tid=101,\quad m=11,\quad n=69.
+\]
+This thread owns \textbf{one scalar: $Y[11][69]$}.
+The block owns rows 8--15 and channels 64--95.
+
+\begin{idea}[One warp corresponds to one output position]
+CUDA linearizes this block with $x$ changing fastest. Since $x$ has
+exactly 32 threads, each warp has a fixed \code{ty} and
+\code{tx = 0..31}. Its threads produce 32 channels for the same patch.
+\end{idea}
+Do not confuse \textbf{the output a thread owns} with \textbf{the input
+entries it helps load}. Cooperative loading deliberately separates them.
+
+\page{Load the shared tiles cooperatively}
+\lead{Every thread helps prepare data for other threads.}
+
+Source: \code{conv_im2col_t1.cu}, active lines 62--65 and 76--92.
+The displayed load excerpt omits only the commented BK=64 experiment.
+\begin{lstlisting}[firstnumber=62]
+    __shared__ float tileA[kTileM][kTileK];
+\end{lstlisting}
+\begin{lstlisting}[firstnumber=65]
+    __shared__ float tileW[kTileN][kTileK + 1];
+\end{lstlisting}
+\lstinputlisting[firstline=76,lastline=78,firstnumber=76]{../T1/src/kernels/conv_im2col_t1.cu}
+\lstinputlisting[firstline=86,lastline=92,firstnumber=86]{../T1/src/kernels/conv_im2col_t1.cu}
+
+\textbf{Activation tile: one entry per thread.}
+There are $8\cdot32=256$ entries and 256 threads.
+For our thread $(tx,ty)=(5,3)$ in the $k0=32$ phase:
+\[
+\code{tileA[3][5]} \leftarrow A[11][37].
+\]
+Other lanes fill the rest of that patch row.
+
+\textbf{Weight tile: four entries per thread.}
+There are $32\cdot32=1024$ useful weight entries. The loop distributes
+them by flat indices \code{j = tid, tid+256, tid+512, tid+768}.
+For \code{tid=101}:
+\begin{center}
+\begin{tabular}{r r r l}
+\toprule
+$j$ & $wn=j/32$ & $wk=j\bmod32$ & Global value loaded, $k0=32$\\
+\midrule
+101 & 3 & 5 & $W[67][37]$\\
+357 & 11 & 5 & $W[75][37]$\\
+613 & 19 & 5 & $W[83][37]$\\
+869 & 27 & 5 & $W[91][37]$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{idea}[Loading responsibility is not output ownership]
+Thread $(5,3)$ owns output channel 69, but its four weight loads above
+are for channels 67, 75, 83 and 91. Other threads load channel 69's
+weights. After the barrier, everyone can use all of the shared tile.
+\end{idea}
+At fixed loop iteration, neighboring lanes have neighboring \code{wk}
+values. This makes the global weight reads contiguous within a warp.
+The extra shared-memory column is padding, not a 33rd reduction value.
+
+\page{Compute, synchronize, and handle edges}
+\lead{Load $\longrightarrow$ barrier $\longrightarrow$ use $\longrightarrow$ barrier.}
+
+Source: \code{conv_im2col_t1.cu}, lines 92--110.
+\lstinputlisting[firstline=92,lastline=110,firstnumber=92]{../T1/src/kernels/conv_im2col_t1.cu}
+
+\textbf{Line 92: wait until the entire tile is ready.}
+A thread must not consume values that another warp has not loaded yet.
+
+\textbf{Lines 95--97: consume all 32 reduction values.}
+For our thread $(5,3)$, phase $k0=32$ adds:
+\[
+\sum_{q=0}^{31} A[11][32+q]\,W[69][32+q].
+\]
+It reads \code{tileA[3][q]} and \code{tileW[5][q]}.
+Its own activation load was only $A[11][37]$, but it consumes 32
+activation values. The shared tile supplies values loaded by other lanes.
+
+\textbf{Line 100: finish reading before anyone overwrites the tile.}
+Without this barrier, a fast warp could begin writing the next phase
+while another warp still reads the current one.
+\code{\#pragma unroll} requests loop unrolling; it is not synchronization.
+
+\textbf{Lines 104--108: guard only the final output write.}
+The epilogue is the same as naive GEMM. It runs once, after all phases.
+
+\begin{caution}[Do not early-return edge threads before these barriers]
+A block at a matrix edge still cooperates. Invalid output rows/channels
+and reduction tails are zero-filled during loading. All threads reach
+both barriers on every phase. Only valid outputs are stored.
+\end{caution}
+
+\textbf{Tail example.} If $M=10$, $N=35$, $K_{\rm dim}=36$, then the
+grid has $2\times2$ blocks and the reduction has two phases:
+\begin{itemize}
+\item Last row tile: rows 8--15, but only 8 and 9 are valid.
+\item Last channel tile: channels 32--63, but only 32--34 are valid.
+\item Last reduction tile: indices 32--63, but only 32--35 are valid.
+\end{itemize}
+Zero-fill makes the extra terms contribute nothing; guarded stores
+prevent out-of-range outputs.
+
+\page{Why the shared weight tile has 33 columns}
+\lead{A one-column pad changes bank mapping without changing the math.}
+
+The source declares \code{float tileW[32][33]}, but uses only
+columns 0--31 for weights. Consider a common CUDA shared-memory model:
+32 banks, with successive 4-byte float words assigned to successive banks.
+For a float word offset:
+\[
+\text{bank}=\text{word offset}\bmod32.
+\]
+The compute loop fixes $kk$ while adjacent lanes vary $tx$:
+\[
+\code{tileW[tx][kk]}.
+\]
+
+\begin{center}
+\begin{tikzpicture}
+\node[font=\bfseries\color{orange}] at (2.1,0.4) {Unpadded: row stride 32};
+\node[font=\bfseries\color{teal}] at (9.1,0.4) {Padded: row stride 33};
+\foreach \i in {0,...,3}{
+ \node[font=\small] (l\i) at (0,-0.65*\i-0.3) {lane \i};
+ \node[font=\small] (p\i) at (7,-0.65*\i-0.3) {lane \i};
+ \node[draw=teal,fill=lightteal,font=\small,minimum width=1.7cm]
+ (q\i) at (10.5,-0.65*\i-0.3) {bank \i};
+ \draw[arrow] (p\i)--(q\i);
+}
+\node[draw=orange,fill=lightorange,minimum height=2.5cm,
+ minimum width=1.7cm,align=center,font=\small] (bank) at (3.5,-1.28) {bank 0\\different\\addresses};
+\foreach \i in {0,...,3}{\draw[-{Stealth},draw=orange] (l\i)--(bank);}
+\node[font=\small\color{muted}] at (6,-3.25)
+ {Example shown for kk = 0; the pattern extends to all 32 lanes.};
+\end{tikzpicture}
+\end{center}
+
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Without padding & $(tx\cdot32+kk)\bmod32=kk$:
+all lanes target the same bank at different addresses.\\
+With padding & $(tx\cdot33+kk)\bmod32=(tx+kk)\bmod32$:
+the 32 lanes spread across 32 banks.\\
+\bottomrule
+\end{tabularx}
+
+\textbf{Why not pad $A$ here?}
+For a fixed \code{ty} and \code{kk}, every lane in the warp reads
+the \emph{same address}, \code{tileA[ty][kk]}.
+That is a broadcast, not 32 different addresses contending for one bank.
+
+\begin{idea}[Small storage cost, targeted access-pattern benefit]
+The pad adds $32$ floats, or 128 bytes, per block.
+$A$ uses $8\cdot32\cdot4=1024$ bytes;
+$W$ uses $32\cdot33\cdot4=4224$ bytes.
+Declared shared storage totals \textbf{5248 bytes per block}.
+\end{idea}
+This bank analysis explains the design. Actual conflict counts should
+still be confirmed with Nsight Compute on the target GPU.
+
+\page{Read the optimized launcher}
+\lead{The launcher connects the two kernels and selects the mapping.}
+
+Source: \code{conv_im2col_t1.cu}, lines 115--142.
+\lstinputlisting[firstline=115,lastline=142,firstnumber=115]{../T1/src/kernels/conv_im2col_t1.cu}
+
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Lines & Meaning\\
+\midrule
+115--117 & Host entry point, including scratch matrix and mode-selection flag.\\
+118--122 & CPU emulation uses direct convolution instead of simulating this shared-memory/barrier implementation.\\
+124--125 & Derive GEMM dimensions from the convolution shape.\\
+127--134 & Choose channel-warp or reusable elementwise lowering.\\
+135 & Check the lowering launch status.\\
+137 & Choose 32 threads across channels and eight across positions.\\
+138 & Cover channels with $\lceil N/32\rceil$ blocks and positions with $\lceil M/8\rceil$ blocks.\\
+139--142 & Launch tiled GEMM, check launch status, and end the GPU branch and function.\\
+\bottomrule
+\end{tabularx}
+\textbf{Tail example revisited.} $M=10$, $N=35$ gives
+\code{grid(2,2)} and \code{block(32,8)}. Four blocks launch 1024
+threads, while only $10\cdot35=350$ outputs are valid.
+This is normal rounded-up coverage, not 1024 output values.
+
+\begin{caution}[A practical launch limit on the T4]
+The README records a maximum batch of 41 for the $224\times224$ input
+stem with this grid mapping. Its $112\times112$ output needs
+$1568B$ blocks along grid-$y$; batch 42 would need 65,856, above the
+65,535 grid-$y$ limit. Do not assume the launcher supports arbitrary
+batch sizes. A successful CPU-emulation run also does not test the tiled
+GPU path, because that branch deliberately calls direct convolution.
+\end{caution}
+
+\page{Quantify the reuse without inventing a speedup}
+\lead{Count source-level work first; measure hardware behavior separately.}
+
+One full $8\times32$ output tile, over one 32-wide reduction phase:
+\begin{center}
+\begin{tabularx}{\textwidth}{l r X}
+\toprule
+Quantity & Count & Explanation\\
+\midrule
+Output accumulators & 256 & $8\cdot32$, one per thread\\
+Multiply-add updates & 8192 & $8\cdot32\cdot32$\\
+Nominal floating-point operations & 16384 & Two FLOPs per multiply-add\\
+Naive logical operand reads & 16384 & Two operands per update\\
+Tiled global operand reads & 1280 & $8\cdot32+32\cdot32$\\
+Logical read-count ratio & 12.8 & $16384/1280$ for these operands only\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+An $A$ value is reused by 32 output-channel threads.
+A weight value is reused by eight output-position threads.
+Bias, skip, output traffic, lowering, indexing and barriers are not
+included in the operand-only counts above.
+
+\begin{caution}[12.8 is not a measured DRAM reduction or a speedup]
+Caches, memory transactions, compiler decisions, padding/tails, and
+other kernels affect actual traffic and time. You cannot claim
+``12.8 times faster'' from this count.
+\end{caution}
+
+\textbf{The cost that tiling does not remove: materialized im2col.}
+\[
+\text{scratch elements}=M K_{\rm dim},\qquad
+\text{scratch bytes}=M K_{\rm dim}\operatorname{sizeof}(T).
+\]
+Illustrative shape: $B=1$, $OH=OW=56$, $C=64$, $k=3$:
+\[
+M=3136,\quad K_{\rm dim}=576,\quad
+|A|=1{,}806{,}336\text{ elements}.
+\]
+FP32 scratch is 7,225,344 bytes, or about 6.89 MiB.
+FP16 scratch is 3,612,672 bytes, or about 3.45 MiB.
+The lowering kernel writes $A$ to global memory; GEMM subsequently reads it.
+
+\begin{idea}[Storage precision is not the same as arithmetic precision]
+The template permits float or optional half storage. Both GEMMs
+accumulate with a \code{float acc}. The tiled GEMM stages \emph{float}
+shared tiles even when global storage is half. This T1 source does not
+use Tensor Core MMA instructions.
+\end{idea}
+
+\page{Optimization story: what the source actually supports}
+\lead{Distinguish design evidence, experiment notes, and measured proof.}
+
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+Visible change & Mechanism or evidence\\
+\midrule
+Naive $\rightarrow$ tiled GEMM & Cooperatively load $A$ and $W$ into shared memory; reuse within a block instead of independent source-level reads.\\
+Padded weight tile & A row stride of 33 spreads compute-loop weight reads across banks.\\
+Channel-warp lowering & Reorganize work by patch and channel; retain elementwise fallback for unaligned shapes.\\
+Fused epilogue & Bias, optional skip and ReLU happen before the final GEMM store. This is present in \emph{both} naive and tiled paths.\\
+$BM=4,16$ trials & The comment at line 50 says both reduced performance and the active choice remains 8. No numeric timings appear in that comment.\\
+$BK=64$ experiment & Commented alternatives appear at lines 54--56 and 79--85. Active $BK$ is 32. The README documents a slower 64-wide trial: 186.0 versus 191.9 images/s for the 32-wide comparison, using five timed passes.\\
+\bottomrule
+\end{tabularx}
+
+\begin{caution}[Comments do not establish an exact chronological epoch history]
+The current source shows the active design and retained experiments.
+Do not label every comment as a separate epoch or invent timings,
+Nsight metrics, or causes. Historical results require the matching
+transcripts, source snapshot and profiling capture.
+\end{caution}
+
+\textbf{Strengths of the present design}
+\begin{itemize}
+\item A regular GEMM consumes an easily inspected patch matrix.
+\item Explicit shared reuse and bank-aware layout target identifiable costs.
+\item One-thread/one-output ownership keeps the implementation understandable.
+\item Masks handle partial tiles without breaking block barriers.
+\end{itemize}
+
+\textbf{Limitations and possible next experiments, not implemented claims}
+\begin{itemize}
+\item Explicit $A$ consumes scratch space and adds a full lowering pass.
+Implicit GEMM can avoid materializing it, but needs more involved indexing.
+\item All shapes share one tiled-GEMM configuration; small or irregular
+shapes can waste threads. Shape-specific tuning requires measurements.
+\item This kernel does not overlap loading and computing through
+double-buffered tiles, nor compute several outputs per thread.
+Those are possible later techniques, not features of this T1 source.
+\end{itemize}
+
+\page{How to validate and profile this design}
+\lead{Test the exact mode and shape you intend to describe.}
+
+\begin{enumerate}
+\item \textbf{Establish correctness first.} Run the project's
+\code{check.py} workflow for the chosen build and PACK development set.
+Inspect its results; launch-error checks alone are insufficient.
+\item \textbf{Exercise meaningful edges.} Include the RGB stem fallback,
+aligned channels for warp lowering, padded and strided convolutions,
+partial tiles, and all required epilogues and storage precisions.
+\item \textbf{Compare equivalent paths.} On matched inputs, the three
+explicit modes should implement the same mathematical operation.
+Use the project's tolerance policy; floating-point order/compiler
+behavior can affect exact bitwise equality.
+\item \textbf{Measure normal runtime separately.} Use matched GPU,
+precision, batch, warmup and timing settings. Instrumented NCU duration
+is not automatically the ordinary end-to-end inference time.
+\item \textbf{Profile both stages.} A faster GEMM can leave lowering as
+an important fraction of convolution time. Record per-kernel timings
+and the full inference throughput.
+\item \textbf{Change one variable per optimization epoch.} Re-run checks
+and compare the corresponding profile after each change.
+\end{enumerate}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+What to inspect in NCU & What it can tell you\\
+\midrule
+Kernel duration & Whether lowering or GEMM dominates and whether a change helps.\\
+Global-memory throughput and cache traffic & Whether coalescing/reuse reduce observed transfers and pressure.\\
+Shared-memory bank-conflict counters & Whether the padded weight layout behaves as intended.\\
+Achieved occupancy, registers, shared use & Whether a larger tile changes resource limits or active work.\\
+Stalls and synchronization & Whether barriers or operand dependencies limit execution.\\
+Roofline and arithmetic intensity & Whether the measured kernel sits near a compute or bandwidth limit. Specify the memory level and operation-count convention.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{idea}[Evidence boundary]
+The worked arithmetic and storage counts in this document follow from
+the source and examples. No Nsight report was generated for this
+writeup. The achieved throughput figures come from the saved transcripts,
+not new measurements. No measured bank-conflict count or roofline
+percentage is asserted here.
+\end{idea}
+
+\page{Source map and a final understanding check}
+\lead{Use this page beside your editor.}
+
+All source paths below are relative to the project root.
+
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+File & Lines & Role\\
+\midrule
+\code{conv_im2col.cu} & 4--20 & Elementwise im2col\\
+ & 22--36 & Naive GEMM and epilogue\\
+ & 38--53 & Baseline launchers\\
+ & 55--60 & Float / optional half instantiations\\
+\code{conv_im2col_t1.cu} & 16--44 & Channel-warp lowering\\
+ & 46--56 & GPU guard, active sizes and retained size experiment\\
+ & 58--74 & Tiled-GEMM signature, shared arrays, output mapping\\
+ & 76--92 & Reduction phases and cooperative loading\\
+ & 94--110 & Accumulation, barriers, epilogue\\
+ & 115--142 & Mode selection, emulation and GPU launch\\
+ & 144--147 & Float / optional half instantiations\\
+\code{kernels.h} & 12--19 & Epilogue enumeration and convolution parameters\\
+ & 28--38 & Storage conversions and launch-size helpers\\
+\code{executor.cu} & 190--194 & Actual convolution mode dispatch\\
+\bottomrule
+\end{tabularx}
+
+\textbf{Full locations.}
+The two convolution files live in \code{T1/src/kernels/};
+the header is \code{T1/include/kernels.h};
+the executor is \code{T1/src/executor.cu}.
+Line numbers describe the source inspected for this writeup and can move
+after edits. The listings reproduce current source ranges at compilation.
+
+\textbf{Five questions you should now be able to answer}
+\begin{enumerate}
+\item \textbf{Why is it $A W^T$?}
+Because patches are stored as rows of $A$, filters as rows of $W$;
+matching row entries form a dot product, equivalent to a logical column
+of $W^T$.
+\item \textbf{Does each thread load only its own operands?}
+No. Threads cooperate to fill shared tiles, then read entries loaded
+by other threads.
+\item \textbf{What stays alive across reduction phases?}
+The thread's output accumulator. The shared tiles are overwritten only
+after all threads finish reading them.
+\item \textbf{Why is $W$ padded but not $A$?}
+At a fixed reduction step, $W$ uses different rows across lanes;
+$A$ broadcasts the same address within a warp.
+\item \textbf{What is still expensive after tiling?}
+Materializing $A$, reading/writing global memory, indexing, barriers,
+and partially used tiles. Their actual importance must be measured.
+\end{enumerate}
+
+\textbf{One-sentence summary.}
+T1 first makes convolution look like a matrix multiplication, then makes
+that multiplication more efficient by having threads share small,
+reusable pieces of the patch and filter matrices.
+
+\vfill
+{\footnotesize\color{muted}
+Project repository:
+\url{https://github.com/juliansoh/EE524-ResNet18-Project}.
+This tutorial describes the inspected local T1 source, not a guarantee
+that every future repository revision has identical behavior.}
+\end{document}

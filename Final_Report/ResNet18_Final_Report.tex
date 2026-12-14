@@ -1,0 +1,1922 @@
+\documentclass[10pt,conference,letterpaper]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage[scaled=.92]{helvet}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\definecolor{draftblue}{RGB}{25,65,110}
+\definecolor{codebg}{RGB}{246,247,249}
+\newcommand{\todo}[1]{\par\smallskip\noindent
+  {\color{draftblue}\textbf{[TO COMPLETE]} #1}\par\smallskip}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\evidencebox}[2]{%
+  \fbox{\parbox{0.92\columnwidth}{\raggedright
+    \textbf{#1}\par\smallskip #2\vspace{12mm}}}}
+\lstset{
+  language=C++,basicstyle=\ttfamily\scriptsize,
+  backgroundcolor=\color{codebg},frame=single,framerule=0pt,
+  breaklines=true,columns=fullflexible,keepspaces=true,
+  aboveskip=0.6em,belowskip=0.6em
+}
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{1.12}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\pagestyle{plain}
+\renewcommand{\thesection}{\arabic{section}}
+\renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
+\renewcommand{\thesubsubsection}{\thesubsection.\arabic{subsubsection}}
+\titleformat{\section}{\normalfont\Large\sffamily\bfseries}
+  {\thesection}{1em}{}
+\titleformat{\subsection}{\normalfont\large\sffamily\bfseries}
+  {\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\normalfont\normalsize\sffamily\bfseries}
+  {\thesubsubsection}{1em}{}
+\titlespacing*{\section}{0pt}{3.5ex plus 1ex minus .2ex}{2.3ex plus .2ex}
+\titlespacing*{\subsection}{0pt}{3.25ex plus 1ex minus .2ex}{1.5ex plus .2ex}
+
+\begin{document}
+\twocolumn[{
+\begin{center}
+\hrule
+\vspace{3pt}
+{\sffamily\bfseries\Large
+ResNet-18 Inference Engine\\Project Final Report\par}
+\vspace{3pt}
+{\color{gray}\hrule}
+\vspace{3pt}
+\hspace*{\fill}Colin Rocks\hspace*{\fill}Jasmine Soh
+\hspace*{\fill}Julian Soh\hspace*{\fill}\par
+\vspace{3pt}
+{\itshape
+University of Washington\\
+Electrical \& Computer Engineering\\
+EE 524 GPU Programming \quad | \quad \textbf{Team 8}\par}
+\vspace{3pt}
+\today\par
+\vspace{3pt}
+{\color{gray}\hrule}
+\end{center}
+\vspace{\baselineskip}
+}]
+
+\begin{abstract}
+This project progressively optimized CUDA kernels for the ResNet-18
+Convolutional Neural Network (CNN) on an NVIDIA Tesla T4. Starting from naive
+convolution (T0), successive tiers introduced shared-memory tiling and explicit GEMM (T1),
+implicit GEMM (T2), register reuse (T3), and FP16 Tensor Core operations (T4).
+T5 was an optional tier targeting kernel fusion, shared input reuse,
+warp-level pooling/top-5 reductions, and per-shape tuning; no T5 results
+were documented in the reviewed evidence. Nsight Compute
+profiling guided improvements to memory access, operand reuse, and kernel
+structure. The optimized kernels achieved the per-tier results reported
+in Table~\ref{tab:optimized-summary}, reaching 1407.0 images/s on the
+development set at batch 32.
+\end{abstract}
+
+\begin{table}[!ht]
+\caption{Latest recorded tier results: Tesla T4, 500-image dev set,
+batch 32. T0--T3 are FP32; T4 is FP16.
+T5 was optional; its results and epoch count remain undocumented.}
+\label{tab:optimized-summary}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrr@{}}
+\toprule
+Tier & Images/s & Epochs\\
+\midrule
+T0 (Direct baseline) & 18.6 & --\\
+T1 (Explicit im2col + tiled GEMM) & 192.8 & 2\\
+T2 (Implicit GEMM) & 272.1 & 2\\
+T3 (Register-tiled implicit GEMM) & 461.5 & TBD\\
+T4 (Tensor Core implicit GEMM) & 1407.0 & 5\\
+T5 (Optional fusion and tuning) & TBD & TBD\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Introduction}
+This project developed a standalone CUDA inference engine for the
+ResNet-18 convolutional neural network, with the goal of reducing
+execution time on the NVIDIA Tesla T4 while preserving the reference
+model's outputs. The optimization progression began with the supplied
+naive kernels and advanced through explicit im2col with shared-memory
+GEMM, implicit GEMM, register tiling, and FP16 Tensor Core convolution.
+T5 was an optional extension for fusion and tuning rather than a required
+tier~\cite{proposal}.
+The focus was GPU execution efficiency rather than model training or
+changes to the network architecture~\cite{proposal,spec}.
+
+The engine followed the supplied manifest for graph order, tensor shapes,
+and parameter offsets. Its workload included image normalization,
+convolution with folded BatchNorm parameters, residual connections,
+pooling, fully connected classification, and top-5 selection.
+Preserving the prescribed layouts, epilogues, output formats, and
+class-index tie rule was essential when replacing individual kernels.
+
+\subsection{Project Roles and Responsibilities}
+The responsibility breakdown was organized by kernel family and supporting
+task in the project proposal~\cite{proposal}. The updated allocation is:
+\begin{itemize}
+\item \textbf{Julian Soh: explicit GEMM, Tensor Cores, and project management.}
+Responsible for T1 explicit im2col and tiled SGEMM, including their
+fused epilogues, as well as the T4 FP16 Tensor Core convolution path
+and weight and activation conversion. His management responsibilities included
+milestones, scope, task tracking, and submissions.
+\item \textbf{Jasmine Soh: convolution/GEMM and integration.}
+Responsible for T2--T3, including implicit GEMM, register tiling,
+fused bias/ReLU/residual epilogues,
+and executor integration. She also coordinated assembly of the final
+presentation and project artifacts.
+\item \textbf{Colin Rocks: supporting kernels, T5, and validation.}
+Responsible for normalization, maxpool, global average pooling,
+fully connected, and top-5 kernels, together with layer and end-to-end
+checks, regression testing, benchmarks, and Nsight Compute report
+collection. His scope also included T5\footnote{T5 entailed stem
+convolution/maxpool fusion, shared input reads for the downsample path,
+warp-shuffle global average pooling and top-5 selection, fewer kernel
+launches, and per-shape autotuning. This was an optional tier to be
+undertaken if time permitted~\cite{proposal,spec}.} fusion and tuning.
+\end{itemize}
+The design specification, presentation content and delivery, and final
+report were shared responsibilities.
+
+\subsection{Methods}
+Testing for each tier began by running \code{check.py}\footnote{%
+\code{check.py} was the Python validation utility supplied with the
+project. It could launch the engine and compare its outputs against the
+data pack's reference results, checking prediction agreement, label-error
+tolerances, finite logits, and top-5 consistency. Its \code{--layers}
+option additionally compared debug-set tensor dumps with the supplied
+per-layer references~\cite{spec}.} against the development set from the
+supplied data pack to ensure that the end-to-end tests passed before
+profiling.
+
+Nsight Compute profile reports were then generated for the tier's
+kernels. The analysis examined memory utilization and throughput,
+kernel execution times, dominant bottlenecks and warp stalls,
+shared-memory bank conflicts, and resource usage. Roofline analysis
+related arithmetic intensity (FLOPs per byte transferred) to achieved
+compute throughput in TFLOP/s and the applicable compute and memory
+ceilings. Together, these observations helped determine whether a
+kernel was processor-bound, memory-bound, or constrained by other
+factors such as instruction issue or synchronization. Occupancy,
+register pressure, cache behavior, and Tensor-pipeline activity where
+applicable provided additional context.
+
+Optimization strategies were selected from these findings and applied
+one change per epoch so that the effect of each change could be
+evaluated. Each epoch repeated the development-set correctness check,
+profiling, and comparison with the preceding implementation. Device,
+workload, batch, and precision were kept consistent within a comparison.
+Normal engine timing was measured separately from NCU-instrumented
+timing, using warm-up and repeated passes with the median reported;
+the timed region covered GPU computation from normalization through
+top-5, excluding transfers and file output.
+
+All Nsight Compute profile reports were maintained in the project's
+GitHub repository:
+\url{https://github.com/juliansoh/EE524-ResNet18-Project}.
+Passing development-set tests did not replace the specification's
+debug per-layer checks or full-validation qualification. FP32 and FP16
+paths remained subject to their respective numerical tolerances and
+the final correctness gates~\cite{spec}.
+
+\subsection{Tier-Specific Testing Focus}
+The design specification refined this common procedure into targeted
+experiments for each tier~\cite{design}:
+\begin{itemize}
+\item \textbf{T0---baseline:} the goal was to verify the supplied PACK's
+checksums, establishing the integrity of the images, parameters, and
+reference outputs used in subsequent tests. The unmodified naive
+ResNet kernels were compiled and checked with \code{check.py} to confirm
+that the starter built successfully and passed validation. Nsight Compute
+profile reports were generated across different batch sizes and precision
+modes to establish baseline timing, memory behavior, and bottleneck data.
+No kernel optimization was performed in T0.
+\item \textbf{T1---explicit im2col and tiled GEMM:} profile lowering and
+GEMM separately, while comparing their combined convolution cost with
+the baseline. Compare lowering strategies and shared-memory tile
+configurations, checking memory transactions, bank conflicts,
+synchronization stalls, resource usage, and FP32 pipeline activity.
+Repeat layer and end-to-end checks for retained variants.
+\item \textbf{T2---implicit GEMM:} compare matched shapes with T1 to
+evaluate removal of the global patch buffer. Examine DRAM reads/writes,
+scratch requirements, cache behavior, instruction overhead, and kernel
+duration to determine whether reduced materialization outweighed
+on-the-fly gather and indexing costs.
+\item \textbf{T3---register tiling:} T3 emphasized register tiling to
+increase per-thread data reuse and reduce repeated shared-memory accesses.
+Evaluate block and register-tile
+choices by shape, checking whether additional reuse and independent
+accumulators improved execution time. Monitor registers per thread,
+local-memory spill traffic, occupancy, eligible warps, shared-memory
+throughput, and FP32 utilization. The plan also called for comparing
+scalar and legally aligned vector-load variants where implemented.
+\item \textbf{T4---Tensor Cores:} validate the reduced-precision path
+against the reference using FP16 tolerances while retaining FP32
+accumulation and output logits. Profile Tensor instructions and pipeline
+activity alongside shared-memory conflicts, DRAM traffic, registers,
+occupancy, and duration. Compare supported tile/warp arrangements and
+check masked or padded tails and fallback behavior.
+\end{itemize}
+These procedures summarize the specification's evaluation requirements,
+not a claim that every planned experiment was completed. Subsequent
+sections identify the implemented kernels, available evidence, and
+remaining validation or profiling gaps without treating missing tests
+as passing results.
+
+\section{Tier analysis and discussion}
+Table~\ref{tab:tiers} maps each tier to the corresponding current source
+files and execution mode. All source filenames in that table are relative
+to \path{T4/src/kernels/} located at \url{https://github.com/juliansoh/EE524-ResNet18-Project}.
+
+\begin{table*}[t]
+\caption{Tier summary and local submission evidence. ``Packaged'' does not imply accepted submission.}
+\label{tab:tiers}
+\centering\footnotesize
+\begin{tabularx}{\textwidth}{@{}l p{0.22\textwidth} Y Y@{}}
+\toprule
+Tier & Current source / mode & Implemented design & Local artifact / unresolved status\\
+\midrule
+T0 & \path{conv_direct.cu}; \code{direct}.
+Also \path{conv_im2col.cu}; \code{im2col-naive}
+& One output/thread; global-memory dot products. The explicit baseline additionally materializes patches.
+& \path{submissions/T0/Team-8_tier0.zip}: tier 0, FP32, batch 32; default mode in metadata. A later regenerated transcript uses historical \code{im2col}.\\
+T1 & \path{conv_im2col_t1.cu} and \path{conv_im2col.cu};
+\code{im2col-tiled}, \code{im2col}
+& Explicit lowering plus $8\times32\times32$ shared-memory GEMM; optimized mode uses channel-warp lowering where aligned.
+& \path{submissions/T1/Team-8_tier1.zip}: tier 1, FP32, batch 32, \code{--conv im2col}.\\
+T2 & \path{conv_igemm.cu}; \code{igemm}
+& Implicit gather into registers, warp broadcasts, double-buffered shared weights, shape-dependent pixels/warp.
+& \path{T2/submissions/Team-8_Tier2.zip}: tier 2, FP32, batch 32, \code{--conv igemm}.\\
+T3 & \path{conv_igemm_reg.cu}; \code{igemm-reg}
+& K4-style 1-D register tiling; shared activation/weight slices; multiple pixels/thread.
+& \path{T3/submissions/Team-8_Tier3.zip}: tier 3, FP32, batch 32, historical \code{--conv igemm}; see Sec.~\ref{sec:t3}.\\
+T4 & \path{tensor.cu}; \code{tensor} with \code{--precision fp16}
+& Implicit gather, fragment-major shared staging, FP16 MMA with FP32 accumulators, specialized aligned $3\times3$ path.
+& Implementation and dev transcripts exist. The ZIP in \path{T4/submissions/} declares \emph{tier 1}, not tier 4; final T4 package/acceptance is unconfirmed.\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Tier 1: Explicit im2col + GEMM Tiling}
+Two optimization epochs were carried out for Tier 1, as summarized in
+Table~\ref{tab:t1-epochs}. These focused on explicit im2col lowering and
+shared-memory GEMM tiling. Each epoch followed the
+testing and profiling procedure described in Section~1.2: correctness
+was checked against the development set, and Nsight Compute reports
+were reviewed to evaluate execution time, memory behavior, and remaining
+bottlenecks.
+
+\begin{table}[!ht]
+\caption{Tier 1 lowering and GEMM progression.}
+\label{tab:t1-epochs}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}YYY@{}}
+\toprule
+Version & Lowering & GEMM\\
+\midrule
+Starter explicit-im2col path & Elementwise & Naive\\
+Epoch 1 & Original elementwise & Shared-memory tiled\\
+Epoch 2 & Warp-per-patch where eligible & Same shared-memory tiled\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Our code performs the convolution in the following stages:
+
+\begin{center}
+\small
+\begin{tabular}{c}
+Input image\\
+$\downarrow$\\
+im2col: copy input patches into a matrix\\
+$\downarrow$\\
+GEMM: multiply the patch matrix\\
+by the filters\\
+$\downarrow$\\
+Bias + optional residual + optional ReLU\\
+$\downarrow$\\
+Output tensor
+\end{tabular}
+\end{center}
+
+im2col changes how the data is arranged, and tiling changes how the multiplication reuses data. With im2col,
+our code flattens the input patches into rows of the matrix $A[M,K_d]$ (even though the name implies flattening into a column). This is
+how the starter code's im2col was implemented.
+
+The two epochs provided successive refinement of the
+Tier 1 implementation, making changes to each of the two stages one at a time.
+
+\vspace{\baselineskip}
+\subsubsection{Code and algorithm review}
+\label{sec:t1-code-review}
+The first optimization epoch retained the starter's elementwise lowering
+kernel and replaced the naive GEMM with a shared-memory-tiled implementation.
+Although lowering requires address calculations and data movement, it does
+not perform the convolution's multiply-accumulate operations. The initial
+optimization therefore targeted redundant operand loads in the naive GEMM.
+In the tiled implementation, threads within each block cooperatively load
+tiles of $A$ and $W$ from global memory (GMEM) into shared memory (SMEM),
+allowing these operands to be reused across multiple output calculations.
+Each thread maintains a private FP32 accumulator, normally held in a
+register, while successive operand tiles are loaded and processed.
+After the full reduction and fused epilogue are complete, each thread
+responsible for a valid output writes its result to global memory.
+Shared memory thus serves as temporary storage for reusable operands,
+rather than for the accumulated output values.
+
+The core tiled-GEMM components are shown in
+Listings~\ref{lst:t1-gemm-setup}--\ref{lst:t1-gemm-output}.
+These excerpts retain the original line numbers from
+\path{T1/src/kernels/conv_im2col_t1.cu}; the commented-out experimental
+load at lines 79--85 is omitted.
+
+\begin{lstlisting}[firstnumber=62,numbers=left,numberstyle=\tiny,
+  numbersep=5pt,xleftmargin=1.6em,gobble=4,breakatwhitespace=true,
+  caption={Tiled GEMM: shared storage and output ownership.},
+  label={lst:t1-gemm-setup}]
+    __shared__ float tileA[kTileM][kTileK];
+    // W is stored [N,K]. A (kTileK + 1)-float row stride makes W[n][kk] accesses
+    // hit distinct banks when the warp reads 32 different output channels.
+    __shared__ float tileW[kTileN][kTileK + 1];
+
+    const int tx = threadIdx.x;
+    const int ty = threadIdx.y;
+    const int tid = ty * kTileN + tx;
+    const long long row0 = (long long)blockIdx.y * kTileM;
+    const long long col0 = (long long)blockIdx.x * kTileN;
+    const long long m = row0 + ty;
+    const long long n = col0 + tx;
+    float acc = n < N ? to_f32(bias[n]) : 0.0f;
+
+    for (long long k0 = 0; k0 < Kdim; k0 += kTileK) {
+        // Baseline A load for kTileK = 32:
+        tileA[ty][tx] = (m < M && k0 + tx < Kdim) ? to_f32(A[m * Kdim + k0 + tx]) : 0.0f;
+\end{lstlisting}
+
+The active tile dimensions are $B_M=8$, $B_N=32$, and $B_K=32$.
+A $32\times8$ thread block therefore computes eight output positions
+across 32 output channels, with one output per thread.
+Lines 62--65 allocate shared FP32 operand tiles. The extra column in
+\code{tileW} gives each row a 33-float stride, spreading the compute
+loop's weight accesses across shared-memory banks rather than mapping
+different filter rows to the same bank.
+
+Lines 67--73 map each thread to output position $m$ and channel $n$.
+Line 74 initializes its private accumulator with the channel bias.
+Line 76 traverses the reduction dimension in chunks of 32 values;
+line 78 lets each thread load one activation into the shared
+$8\times32$ tile. Out-of-range entries are replaced with zero.
+
+\begin{lstlisting}[firstnumber=86,numbers=left,numberstyle=\tiny,
+  numbersep=5pt,xleftmargin=1.6em,gobble=4,breakatwhitespace=true,
+  caption={Tiled GEMM: cooperative weight loading and accumulation.},
+  label={lst:t1-gemm-compute}]
+        for (int j = tid; j < kTileN * kTileK; j += kTileM * kTileN) {
+            const int wn = j / kTileK;
+            const int wk = j % kTileK;
+            tileW[wn][wk] = (col0 + wn < N && k0 + wk < Kdim)
+                               ? to_f32(W[(col0 + wn) * Kdim + k0 + wk]) : 0.0f;
+        }
+        __syncthreads();
+
+        // A is broadcast within a warp; padded W supplies one value per lane.
+        #pragma unroll
+        for (int kk = 0; kk < kTileK; ++kk)
+            acc += tileA[ty][kk] * tileW[tx][kk];
+
+        // All threads must finish reading before the next tile overwrites SMEM.
+        __syncthreads();
+    }
+\end{lstlisting}
+
+Lines 86--91 distribute the $32\times32$ weight tile across the
+256 threads, with four weight loads per thread. The flattened index
+\code{j} is decoded into a filter row \code{wn} and reduction
+position \code{wk}. These loading assignments are cooperative: a
+thread does not necessarily load the weights for its own output channel.
+The barrier at line 92 ensures that both operand tiles are ready before
+any thread uses values loaded by other threads.
+
+Lines 96--97 perform 32 multiply-accumulate operations per thread.
+Here, \code{kk} is the position within the current reduction tile;
+the corresponding position in the full patch is \code{k0 + kk}.
+Each activation is reused across 32 output channels, while each weight
+is reused across eight output positions. For example, thread
+$(t_x,t_y)=(5,3)$ updates its accumulator using
+\code{tileA[3][kk]} and \code{tileW[5][kk]}.
+The barrier at line 100 prevents the next iteration from overwriting
+shared values before every thread has finished reading them.
+The accumulator persists across all reduction tiles.
+
+\begin{lstlisting}[firstnumber=104,numbers=left,numberstyle=\tiny,
+  numbersep=5pt,xleftmargin=1.6em,gobble=4,breakatwhitespace=true,
+  caption={Tiled GEMM: fused epilogue and final global-memory store.},
+  label={lst:t1-gemm-output}]
+    if (m < M && n < N) {
+        const long long i = m * N + n;
+        if (epi == Epi::AddRelu) acc += to_f32(skip[i]);
+        if (epi != Epi::None) acc = fmaxf(acc, 0.0f);
+        out[i] = from_f32<T>(acc);
+    }
+\end{lstlisting}
+
+After all reduction tiles have been processed, lines 104--109 restrict
+output writes to valid matrix entries. The kernel applies the optional
+residual addition and ReLU to the accumulator, then writes the final
+value to global memory. Threads outside the valid output region still
+participate in the earlier loads and barriers; they do not return early.
+This preserves synchronization for partial tiles at matrix boundaries.
+
+\subsubsection{Performance analysis against baseline}
+\label{sec:t1-performance}
+The design specification's explicit-im2col baseline identifies GEMM,
+rather than lowering, as the primary optimization target~\cite{design}.
+Its RTX 2080, batch-32 capture attributes 98.7\% of the profiled batch's
+kernel time to naive GEMM and 1.2\% to lowering. For the representative
+\code{l1b0\_conv1} operation ($3\times3$, $64\to64$ channels,
+$56\times56$ output), it reports a GEMM duration of 108.677 ms,
+68 GFLOP/s, 16.5 global-load sectors/request, and approximately
+339 LG-throttle cycles per issued instruction. These are the published
+values in Sec.~4.3, Tables XIII--XV, of the design-specification PDF;
+they are not Tesla T4 measurements.
+
+To obtain a matched comparison across all three implementations, the
+new naive and epoch-one batch-32 reports in
+\path{T4/ncu-profile_reports/} replace the earlier debug/batch-8
+captures. These and the existing epoch-two report were read locally
+using NVIDIA's Python Report Interface, version 2026.4.0~\cite{t1ncu}.
+All three use a Tesla T4, FP32, and
+\code{--set dev --batch 32 --iters 1 --warmup 0}.
+The new commands explicitly select \code{--conv im2col-naive} and
+\code{--conv im2col-tiled}; epoch two uses \code{--conv im2col}.
+Kernel identities confirm naive versus tiled GEMM and elementwise versus
+channel-warp lowering. The new captures stop after 40 launches, whereas
+epoch two contains 45. Table~\ref{tab:t1-epoch1-ncu} compares corresponding
+launches of the same representative convolution; aggregate comparisons
+below use only the common first 40 launches. No speedup is calculated
+between the RTX 2080 baseline and the Tesla T4.
+
+\begin{table}[!ht]
+\caption{Matched NCU metrics for \code{l1b0\_conv1}: Tesla T4,
+FP32, dev set, batch 32, one iteration and no warm-up~\cite{t1ncu}.
+Durations are instrumented. Except for capture conditions and
+lowering/combined duration, metrics describe GEMM; useful work excludes
+epilogue arithmetic.}
+\label{tab:t1-epoch1-ncu}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrrr@{}}
+\toprule
+Metric & Naive & Epoch 1 & Epoch 2\\
+\midrule
+Profiled set & dev & dev & dev\\
+Batch size & 32 & 32 & 32\\
+Captured launches & 40 & 40 & 45\\
+GEMM duration (ms) & 119.156 & 7.551 & 7.580\\
+Lowering duration (ms) & 2.6867 & 2.6625 & 1.0111\\
+Lowering+GEMM duration (ms) & 121.842 & 10.213 & 8.591\\
+Useful GEMM rate (GFLOP/s) & 62.1 & 979.9 & 976.0\\
+Global-load sectors/request & 16.49 & 4.00 & 4.00\\
+LG-throttle cycles/issued instruction & 338.57 & 0.045 & 0.044\\
+SM throughput (\%) & 6.07 & 76.48 & 76.51\\
+DRAM throughput (\%) & 0.68 & 10.70 & 10.64\\
+Achieved occupancy (\%) & 99.29 & 99.44 & 99.45\\
+Eligible warps/scheduler/cycle & 0.073 & 1.366 & 1.364\\
+GEMM DRAM read+write (MB) & 258.010 & 258.011 & 257.779\\
+Useful DRAM intensity (FLOP/B) & 28.68 & 28.68 & 28.70\\
+Registers/thread & 25 & 58 & 58\\
+Static shared bytes/block & 0 & 5248 & 5248\\
+Shared load/store bank conflicts & 0/0 & 0/0 & 0/0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(1163,768)
+    \put(0,0){\includegraphics[width=1163pt]{figures/t0-speed-of-light.png}}
+    \color{yellow}\linethickness{2pt}
+    \put(12,557){\framebox(1125,20){}}
+    \put(12,486){\framebox(1125,18){}}
+    \put(678,149){\circle{32}}
+  \end{picture}%
+}
+\caption{T0 naive GEMM for the matched \code{l1b0\_conv1} launch:
+Tesla T4, FP32, dev, batch 32. Yellow boxes highlight the SM-throughput/
+duration row (6.07\%, 119.16 ms) and DRAM throughput (0.68\%).
+The yellow circle identifies the measured roofline point; NCU reports
+approximately 1\% of FP32 peak and flags a latency issue.
+The supplied screenshot is preserved beneath the annotations.}
+\label{fig:t1-sol-naive}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(1225,768)
+    \put(0,0){\includegraphics[width=1225pt]{figures/t1-epoch1-speed-of-light.png}}
+    \color{yellow}\linethickness{2pt}
+    \put(12,547){\framebox(1187,20){}}
+    \put(12,473){\framebox(1187,18){}}
+    \put(714,194){\circle{32}}
+  \end{picture}%
+}
+\caption{T1 epoch-one tiled GEMM for the same operation and capture
+conditions as Fig.~\ref{fig:t1-sol-naive}. Yellow boxes highlight
+76.48\% SM throughput, 7.55 ms duration, and 10.70\% DRAM throughput.
+The circled roofline point is substantially higher at similar arithmetic
+intensity; NCU reports 12\% of FP32 peak, not 76.48\%.
+NCU's high-level classification changes to balanced throughput.
+The supplied screenshot is preserved beneath the annotations.}
+\label{fig:t1-sol-epoch1}
+\end{figure*}
+
+\textbf{Timing and utilization.}
+Figures~\ref{fig:t1-sol-naive} and~\ref{fig:t1-sol-epoch1} show the
+supplied Speed of Light screenshots for the matched naive and epoch-one
+launches, respectively. For this pair, GEMM duration decreases by $15.78\times$,
+from 119.155552 to 7.550528 ms. Its improved coalescing and shared reuse
+reduce global-load requests from 231,411,712 to 18,264,064 and
+global-load sectors from 3,815,621,154 to 73,056,256. The sectors/request
+ratio is calculated from these measured counts. The reduction in
+LG throttling, together with the increase in eligible warps, confirms
+that the tiled kernel substantially reduces the instruction-issue
+starvation identified in the baseline.
+Occupancy remains close to 99\%, showing that the improvement does not
+depend on substantially increasing occupancy despite the higher register
+and shared-memory use.
+
+\textbf{Roofline interpretation.}
+The circled hardware-performance point rises from roughly 0.06 to
+1.0 TFLOP/s at approximately the same arithmetic intensity. This is
+an upward performance improvement, not evidence of a large rightward
+shift from reduced DRAM traffic. The naive screenshot shows 99.84\%
+L1/TEX-cache throughput but only 0.68\% DRAM throughput: high activity in
+the on-chip load path must not be mistaken for saturated off-chip
+bandwidth. The cache-throughput percentages are not cache hit rates.
+NCU changes its high-level diagnosis from ``Latency Issue'' to
+``Balanced Throughput''; this heuristic does not imply that the tiled
+kernel reaches peak FP32 performance or saturates DRAM.
+
+The DRAM byte count and useful arithmetic intensity remain nearly
+unchanged for this GEMM. Thus, the measured benefit is primarily improved
+request efficiency and on-chip reuse, not a large reduction in DRAM
+traffic for this operation. The higher DRAM throughput percentage
+reflects similar bytes transferred in less time. The 76.48\% SM-throughput
+metric is not the fraction of peak FP32 FLOP/s achieved: NCU's separate
+roofline guidance reports approximately 12\% of FP32 peak for this tiled
+launch, versus approximately 1\% for the naive launch.
+The useful rate in the table is $2MNK_d/t$; its DRAM intensity divides
+the same useful work by measured GEMM DRAM read and write bytes.
+Neither quantity includes the separate lowering kernel.
+
+The padded shared layout introduces no measured load or store bank
+conflicts across any of the 19 captured epoch-one GEMM launches. However,
+zero conflicts do not eliminate shared-memory instruction pressure:
+NCU identifies MIO-throttle stalls of approximately 7.9 cycles per issued
+instruction as the leading stall for the representative tiled launch.
+Across the common first 40 launches, summed GEMM duration falls from
+1721.026 to 112.858 ms, while summed lowering duration remains approximately
+21.4 ms. Lowering's share of summed kernel time consequently rises from
+1.23\% to 15.82\%, motivating the next epoch's lowering optimization.
+This coverage includes 19 convolution pairs, normalization and max-pooling,
+not the complete inference graph. The sums exclude inter-kernel gaps
+and are not ordinary engine timings.
+
+Epoch two targets lowering rather than changing the tiled GEMM.
+For the representative operation, lowering falls from 2.662528 to
+1.011104 ms, a $2.63\times$ speedup, while GEMM remains approximately
+7.55--7.58 ms. Summed lowering-plus-GEMM duration decreases from
+10.213056 to 8.591424 ms, a 15.88\% reduction.
+The approximately 0.4\% GEMM timing difference is not evidence of a
+design regression without repeated matched captures; the two epochs use
+the same GEMM algorithm and have identical measured global-load request
+and sector counts for this operation. Across the common 40 launches,
+total lowering time decreases from 21.368 to 10.151 ms ($2.10\times$),
+and summed kernel time decreases from 135.079 to 123.413 ms.
+Not every utilization or occupancy metric is expected to improve:
+the measured time of the targeted stage is the relevant optimization
+outcome.
+
+\textbf{Correctness and end-to-end confirmation.}
+The combined checker transcript explicitly distinguishes the three
+paths using \code{--conv im2col-naive}, \code{--conv im2col-tiled},
+and \code{--conv im2col}~\cite{t1runs}. All use the same Tesla T4,
+FP32, 500-image development set, batch 32, one warm-up and three timed
+passes. Table~\ref{tab:t1-checker-comparison} reports their normal engine
+timings separately from the NCU-instrumented results.
+
+\begin{table}[!ht]
+\caption{Matched T1 checker runs from the combined transcript:
+Tesla T4, FP32, dev500, batch 32, one warm-up and three timed passes.
+All three paths report overall PASS~\cite{t1runs}.}
+\label{tab:t1-checker-comparison}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrr@{}}
+\toprule
+Path (\code{--conv}) & Median (ms) & Images/s\\
+\midrule
+Naive: \code{im2col-naive} & 28828.35 & 17.3\\
+Epoch 1: \code{im2col-tiled} & 2816.21 & 177.5\\
+Epoch 2: \code{im2col} & 2579.55 & 193.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Epoch one reduces median engine time by 90.23\%, a $10.24\times$
+speedup over the naive explicit-im2col path, calculated from the
+recorded median times rather than rounded throughput. All three checker
+runs retain 100\% top-1
+agreement, finite logits, and consistent top-5 outputs; their reported
+maximum and mean logit errors are $3.433\times10^{-5}$ and
+$2.595\times10^{-6}$, respectively. These are development-set checks,
+not full-validation results. The 193.8 images/s epoch-two value is the
+combined-transcript comparison run, distinct from the separate final
+named epoch-two result of 192.8 images/s in
+Table~\ref{tab:optimized-summary}.
+
+The complete epoch-two NCU artifact contains 19 channel-warp lowering
+launches and one elementwise stem fallback among its 45 launches.
+Only its common 40-launch prefix is used for the aggregate comparisons
+above; its extra final convolution and three terminal kernels are not
+included in those totals.
+The extracted counters, units, capture identities, source-file hashes,
+and calculation formulas are retained in
+\path{Final_Report/T1_Nsight_Comparison.json}.
+
+
+\subsection{Tier 2: Implicit GEMM}
+\textit{Analysis pending.}
+
+\subsection{Tier 3: Register Tiling}  
+\textit{Analysis pending.}
+
+\subsection{Tier 4: Tensor Cores}
+\label{sec:t4-tier}
+Five optimization epochs were carried out for Tier 4, as summarized in
+Table~\ref{tab:t4-epochs}. The progression is supported by retained source
+comments, the five saved checker transcripts, and Nsight Compute
+captures~\cite{t4runs,t4ncu}. All Tensor versions use
+\path{T4/src/kernels/tensor.cu}. The original
+\code{conv\_tensor\_fp16\_kernel} remains as historical reference;
+the current launcher selects \code{conv\_tensor\_staged\_fp16\_kernel}.
+The latter evolved across epochs, so its current source should not be
+treated as an exact snapshot of every earlier version.
+
+\begin{table}[!ht]
+\caption{Tier 4 kernel progression across all five epochs.}
+\label{tab:t4-epochs}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}lYY@{}}
+\toprule
+Epoch & Kernel organization & Main optimization / finding\\
+\midrule
+1 & Direct implicit gather; one $16\times8$ tile/warp
+& Establish FP16 MMA with FP32 accumulation; little operand reuse.\\
+2 & Cooperative A/W shared staging; multiple MMA tiles/warp
+& Reuse operands across more output work; retain $B_K=32$.\\
+3 & $64\times64$ CTA output tile in the capture
+& Increase reuse; profiling exposes severe shared-memory conflicts.\\
+4 & $128\times64$/$128\times128$ tiles; aligned $3\times3$ path
+& Amortize indexing and staging; fragment-major layout leaves residual conflicts.\\
+5 & Shape-dependent packed/scalar shared storage
+& Leader-lane coordinate reads and shuffle broadcasts eliminate measured shared conflicts.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The final staged convolution follows this flow:
+\begin{center}
+\small
+\begin{tabular}{c}
+FP16 input tensor and stored filters\\
+$\downarrow$\\
+Gather patches implicitly into shared-memory tiles\\
+(no global im2col matrix)\\
+$\downarrow$\\
+Reuse packed operands in Tensor Core MMA\\
+(FP16 multiplication, FP32 accumulation)\\
+$\downarrow$\\
+Bias + optional residual + optional ReLU\\
+$\downarrow$\\
+Round and store the FP16 output tensor
+\end{tabular}
+\end{center}
+
+\vspace{\baselineskip}
+\subsubsection{Code and algorithm review}
+\label{sec:t4-code-review}
+\textbf{Epoch 1: establish the Tensor operation.}
+The first kernel gathers the implicit $A[M,K_d]$ patches directly
+from the input rather than materializing an im2col buffer. Four warps
+form a block, and each warp computes one $16\times8$ output tile.
+Each lane supplies two packed A registers and one packed weight register,
+and owns four FP32 accumulator values. The stored $W[N,K_d]$ already
+has the layout of column-major $B[K_d,N]$ expected by the instruction;
+no physical weight transpose is required.
+
+Listing~\ref{lst:t4-direct-mma} shows the original MMA operation.
+All 32 lanes participate, including lanes whose operands were zero-filled
+for boundaries. Each instruction advances the reduction by eight
+elements. Tensor Core execution alone does not remove address decoding
+or redundant gathers: neighboring warp tiles can load the same operands
+again. This was the main motivation for cooperative staging.
+All excerpts in this subsection retain the original line numbers from
+the current \path{T4/src/kernels/tensor.cu}.
+
+\begin{lstlisting}[numbers=left,firstnumber=99,numberstyle=\tiny,
+  xleftmargin=12pt,numbersep=3pt,
+  caption={Direct-gather MMA: FP16 operands, FP32 accumulators.},
+  label={lst:t4-direct-mma}]
+        asm volatile(
+            "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 "
+            "{%0, %1, %2, %3}, {%4, %5}, {%6}, {%0, %1, %2, %3};\n"
+            : "+f"(d0), "+f"(d1), "+f"(d2), "+f"(d3)
+            : "r"(a0), "r"(a1), "r"(b0));
+\end{lstlisting}
+
+\textbf{Epoch 2: stage operands and reuse them.}
+The staged design gathers an A tile and loads a W tile cooperatively
+into SMEM. Warps then consume those operands for multiple output tiles,
+reducing repeated global reads. With $B_K=32$, each reduction phase
+contains four eight-element MMA steps. A block-wide barrier makes the
+staged operands visible before consumption; a second barrier prevents
+the next phase from overwriting data still being read. Partial rows,
+channels, reduction tails, and convolution padding contribute zero
+rather than causing out-of-range reads.
+As in T1, SMEM holds reusable operands, not accumulated outputs.
+FP32 accumulator fragments remain private to each lane.
+
+\textbf{Epoch 3: increase output-tile reuse and investigate conflicts.}
+The epoch-three capture identifies a $64\times64$ staged specialization.
+Larger output tiles amortize gathering and reuse staged values across
+more MMA work, but also increase register/shared-memory pressure.
+The source comments record severe shared-load conflicts and an
+unsuccessful one-half-element row-padding experiment.
+Unlike a scalar FP32 GEMM, the Tensor kernel loads packed fragments
+with a particular lane mapping; simply copying a padding rule from T1
+does not guarantee conflict-free accesses.
+An exploratory padding trial measured roughly 937 images/s versus
+1110--1118 images/s for the unpadded experiment. These are separate
+exploratory snapshots, not the epoch-three checker result.
+These findings motivated fragment-major staging and the later
+shape-specific layout, rather than retaining the original row-major
+arrays. Both alternatives remain visible in source comments.
+
+\textbf{Epoch 4: larger CTA tiles and cheaper gathering.}
+The later launcher uses a $128\times64$ output tile with a $4\times2$
+warp grid for $N\le64$, and $128\times128$ with $4\times4$ warps for
+$N>64$. Every warp owns a $32\times32$ output region, assembled from
+two rows and four columns of $16\times8$ MMA tiles. This gives
+$2\cdot4\cdot4=32$ FP32 accumulator values per lane.
+For example, the stage-one $64\to64$ convolution at batch 32 has
+$M=100352$, $N=64$, and $K_d=576$. Its $128\times64$ tile uses
+256 threads, produces 8192 outputs per CTA, and requires 784 CTAs.
+The reduction uses $576/32=18$ staging phases.
+
+For aligned $3\times3$ layers, the fast path requires positive $C$
+and $C\bmod32=0$. It caches each output position's base coordinates
+and batch offset. Because each 32-wide reduction chunk stays within
+one filter tap, channel/tap counters replace repeated division and
+modulo. For $C=64$, consecutive phases visit channels 0--31, then
+32--63 of the same tap, before returning to channel zero at the next
+filter column. The stem, $1\times1$ layers, and unsupported alignments
+retain the general gather.
+
+\textbf{Epoch 5: match shared storage to the fragment access pattern.}
+Listing~\ref{lst:t4-layout} selects pair-packed \code{\_\_half2}
+storage for the aligned fast path and wider 128-channel tiles.
+The generic $128\times64$ specialization retains scalar halves because
+its pair-packed trial produced conflicts. The layout groups data by
+eight-wide reduction fragment, then row/channel, then element or pair.
+Packing two existing FP16 values does not convert an FP32 operand to
+FP16, and these packed shared stores do not imply vectorized global
+loads: the current gather reads scalar FP16 values.
+
+\begin{lstlisting}[numbers=left,firstnumber=153,numberstyle=\tiny,
+  xleftmargin=12pt,numbersep=3pt,
+  caption={Final shape-dependent shared-memory representation.},
+  label={lst:t4-layout}]
+    constexpr bool PAIR_PACKED = FAST_3X3 || BN > 64;
+    using SharedElement = std::conditional_t<PAIR_PACKED, __half2, __half>;
+    constexpr int shared_elements_per_row = PAIR_PACKED ? 4 : 8;
+    __shared__ SharedElement a_tile[(BK / 8) * BM * shared_elements_per_row];
+    __shared__ SharedElement w_tile[(BK / 8) * BN * shared_elements_per_row];
+\end{lstlisting}
+
+The remaining coordinate-cache conflicts were addressed without
+discarding the cache. A trial that removed caching measured about
+1263 images/s, motivating retention of the cache with a different
+read pattern rather than recomputing every coordinate.
+In Listing~\ref{lst:t4-coordinate}, one lane in
+each four-lane MMA group reads the shared coordinates and broadcasts
+them with shuffles. For lanes 12--15, for example,
+\code{lane \& \textasciitilde{}3} selects lane 12. Those lanes need the
+same output-position coordinates but different adjacent channel pairs.
+Only lane 12 performs the coordinate reads; all four receive its values.
+The 64-bit batch offset is broadcast as two 32-bit words and reconstructed,
+preserving the complete address.
+
+\begin{lstlisting}[numbers=left,firstnumber=212,numberstyle=\tiny,
+  xleftmargin=12pt,numbersep=3pt,
+  caption={Leader-lane coordinate loads and warp-shuffle broadcasts.},
+  label={lst:t4-coordinate}]
+                const int group_leader = lane & ~3;
+                int iy_value = 0, ix_value = 0;
+                unsigned long long batch_value = 0;
+                if ((lane & 3) == 0) {
+                    iy_value = input_y[row];
+                    ix_value = input_x[row];
+                    batch_value = static_cast<unsigned long long>(input_batch[row]);
+                }
+                const int iy_base = __shfl_sync(0xffffffffu, iy_value, group_leader);
+                const int ix_base = __shfl_sync(0xffffffffu, ix_value, group_leader);
+                const uint32_t batch_lo = __shfl_sync(
+                    0xffffffffu, static_cast<uint32_t>(batch_value), group_leader);
+                const uint32_t batch_hi = __shfl_sync(
+                    0xffffffffu, static_cast<uint32_t>(batch_value >> 32), group_leader);
+                const unsigned long long batch =
+                    (static_cast<unsigned long long>(batch_hi) << 32) | batch_lo;
+                const int iy = iy_base + filter_y;
+                const int ix = ix_base + filter_x;
+\end{lstlisting}
+
+After staging, each warp loads its packed fragments and reuses an A
+fragment across its output-channel tiles. Listing~\ref{lst:t4-staged-mma}
+updates four accumulator registers for one $(rt,ct)$ tile; the enclosing
+loops cover all of the warp's output tiles and four reduction fragments.
+The final barrier protects shared-buffer reuse, not a transfer of the
+accumulators into shared memory.
+
+\begin{lstlisting}[numbers=left,firstnumber=327,numberstyle=\tiny,
+  xleftmargin=12pt,numbersep=3pt,
+  caption={Staged MMA accumulation and the end-of-phase barrier.},
+  label={lst:t4-staged-mma}]
+                    asm volatile(
+                        "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 "
+                        "{%0, %1, %2, %3}, {%4, %5}, {%6}, {%0, %1, %2, %3};\n"
+                        : "+f"(accum[rt][ct][0]), "+f"(accum[rt][ct][1]),
+                          "+f"(accum[rt][ct][2]), "+f"(accum[rt][ct][3])
+                        : "r"(a0), "r"(a1), "r"(b));
+                }
+            }
+        }
+        // No thread may overwrite a tile until all warps have finished reading it.
+        __syncthreads();
+\end{lstlisting}
+
+For the example $128\times64$ fast tile, A and W occupy
+$(128+64)\cdot32\cdot2=12288$ shared bytes, and the coordinate cache
+adds $128(4+4+8)=2048$ bytes. The resulting 14336 bytes/block agrees
+with the final representative NCU launch.
+After all 18 phases, Listing~\ref{lst:t4-output} applies the epilogue
+in FP32 and writes a rounded FP16 output to GMEM. Thus FP32 accumulation
+does not make the entire network FP32: inputs, weights, biases, residual
+storage, and intermediate outputs still carry FP16 rounding.
+
+\begin{lstlisting}[numbers=left,firstnumber=359,numberstyle=\tiny,
+  xleftmargin=12pt,numbersep=3pt,
+  caption={Final output mapping, fused epilogue and FP16 global store.},
+  label={lst:t4-output}]
+                const int col = block_col + warp_col + ct * 8 + pair + (i & 1);
+                if (row < M && col < N) {
+                    const long long index = row * N + col;
+                    float value = accum[rt][ct][i] + __half2float(bias[col]);
+                    if (p.epi == Epi::AddRelu) value += __half2float(skip[index]);
+                    if (p.epi != Epi::None) value = fmaxf(value, 0.0f);
+                    out[index] = __float2half_rn(value);
+\end{lstlisting}
+
+\textbf{Strengths and improvement opportunities.}
+Implicit gathering avoids global im2col materialization; staged reuse,
+larger output tiles, incremental addressing, and selective packing
+reduce operand-delivery overhead. However, the current kernel still
+uses scalar global gathers, two barriers per reduction phase, and no
+overlapped double-buffered staging. Larger tiles consume more resources,
+and dispatch is a coarse shape rule rather than measured autotuning.
+The source records an unsuccessful $B_K=64$ trial and retains 32;
+it does not provide a complete controlled timing sweep.
+The launcher rejects FP32 Tensor mode and GPUs below capability 7.5.
+
+\todo{Attach the exact source revision/build identity for each epoch,
+the original rejected padding and $B_K$ sweep measurements, and a
+controlled per-shape ablation. The retained current source and saved
+profiles explain the progression but do not freeze every intermediate kernel.}
+
+\subsubsection{Performance analysis against baseline}
+\label{sec:t4-performance}
+The numerical comparison uses the batch-32 naive explicit-im2col T0
+report already used in Sec.~\ref{sec:t1-performance}, together with
+all five Tensor reports in \path{T4/ncu-profile_reports/}~\cite{t1ncu,t4ncu}.
+These captures match Tesla T4, \code{dev}, batch 32, one iteration and
+zero warm-up. T0 is FP32, whereas Tensor uses FP16 operands and FP32
+accumulation: comparisons measure the complete path/precision change,
+not the isolated benefit of Tensor instructions.
+The original \path{Final-project-T0-Profile.ncu-repz} instead contains
+FP32 direct convolution on debug/batch 8. Its representative duration
+is 29.529120 ms with 411.08 LG-throttle cycles/issued instruction;
+those raw timings are not used to calculate a batch-32 speedup.
+
+Table~\ref{tab:t4-ncu} compares the first
+\code{l1b0\_conv1} operation in each batch-32 capture.
+The Tensor launch includes implicit gathering and the epilogue.
+For T0, the convolution-phase duration includes both lowering and GEMM;
+the remaining counters describe its GEMM launch only.
+All values were extracted offline from the saved reports, not copied
+from a screenshot or inferred from source.
+
+\begin{table*}[t]
+\caption{Extracted representative \code{l1b0\_conv1} metrics against the batch-matched T0 naive explicit baseline: Tesla T4, dev, batch 32, one iteration, no warm-up~\cite{t1ncu,t4ncu}. T0 is FP32; epochs 1--5 use FP16 operands/FP32 accumulation. T0 phase time sums lowering and GEMM; its other metrics describe GEMM only. Tensor phase time is its single convolution launch. Useful work is $2MNK_d$ and excludes epilogue arithmetic. Pipeline percentages are not roofline attainment.}
+\label{tab:t4-ncu}
+\centering\footnotesize
+\begin{tabularx}{\textwidth}{@{}Yrrrrrr@{}}
+\toprule
+Metric & T0 naive & Epoch 1 & Epoch 2 & Epoch 3 & Epoch 4 & Epoch 5\\
+\midrule
+Operand storage & FP32 & FP16 & FP16 & FP16 & FP16 & FP16\\
+Convolution-phase duration (ms) & 121.842 & 13.240 & 4.324 & 2.691 & 1.043 & 1.187\\
+GEMM/Tensor launch duration (ms) & 119.156 & 13.240 & 4.324 & 2.691 & 1.043 & 1.187\\
+Useful launch rate (GFLOP/s) & 62.1 & 558.8 & 1711.1 & 2749.5 & 7096.7 & 6230.8\\
+Tensor pipe, peak sustained active cycles (\%) & 0.00 & 1.08 & 3.22 & 4.92 & 12.55 & 10.39\\
+Tensor pipe, peak sustained elapsed cycles (\%) & 0.00 & 1.08 & 3.21 & 4.83 & 12.23 & 10.13\\
+SM throughput (\%) & 6.07 & 76.87 & 74.08 & 58.71 & 52.78 & 38.71\\
+DRAM throughput (\%) & 0.68 & 3.07 & 2.84 & 2.93 & 7.63 & 6.66\\
+Achieved occupancy (\%) & 99.29 & 98.91 & 98.27 & 59.99 & 72.03 & 49.13\\
+Eligible warps/scheduler/cycle & 0.073 & 2.432 & 2.283 & 1.089 & 1.001 & 0.425\\
+LG-throttle cycles/issued instruction & 338.57 & 0.0004 & 0.0014 & 0.0009 & 0.2887 & 0.6636\\
+Global-load requests (millions) & 231.412 & 21.705 & 7.341 & 3.771 & 2.889 & 2.889\\
+Global-load sectors/request & 16.49 & 7.75 & 1.97 & 1.95 & 3.74 & 7.43\\
+DRAM read+write (MB) & 258.010 & 129.504 & 39.038 & 25.144 & 25.168 & 25.083\\
+Useful DRAM intensity (FLOP/B) & 28.68 & 57.13 & 189.53 & 294.25 & 293.97 & 294.97\\
+Registers/thread & 25 & 40 & 64 & 91 & 80 & 86\\
+Static shared bytes/block & 0 & 0 & 4096 & 8192 & 14336 & 14336\\
+Shared-load bank conflicts & 0 & 0 & 21,676,032 & 10,846,545 & 29,899 & 0\\
+Shared-store bank conflicts & 0 & 0 & 0 & 75,252 & 161,218 & 0\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\textbf{Epochs 1--2: feeding Tensor Cores is essential.}
+The direct-gather Tensor launch takes 13.240416 ms and achieves only
+1.08\% Tensor-pipe activity against peak sustained elapsed cycles.
+Shared staging reduces its duration to 4.324032 ms, global-load requests
+from 21,704,704 to 7,340,544, and measured DRAM traffic from 129.504
+to 39.038 MB. Because both epochs use FP16, this reduction cannot be
+explained by switching storage precision between them.
+Tensor activity increases to 3.21\%, but remains far from saturation.
+Staging also introduces substantial shared-load conflicts, so the
+improvement does not imply that the new shared layout is already optimal.
+
+\textbf{Epoch 3: reuse improves despite lower occupancy.}
+The larger staged tile reduces the representative duration to
+2.690944 ms and DRAM traffic to 25.144 MB, although registers rise
+to 91/thread and occupancy falls to 59.99\%.
+This shows why occupancy alone is not the optimization objective.
+The measured 10,846,545 load conflicts belong to this one
+representative launch; they are not the whole-network total.
+Both load and store conflicts are counted over a complete first batch
+in Table~\ref{tab:t4-conflicts}.
+
+\textbf{Epoch 4: indexing/layout work raises useful throughput.}
+The larger shape-dependent tiles and subsequent gather/layout changes
+accompany a reduction to 1.042560 ms, with 12.23\% Tensor-pipe elapsed
+activity. DRAM traffic remains near 25.2 MB, so the gain is not a
+similarly large reduction in off-chip bytes.
+Residual conflicts remain: the representative launch has 29,899 load
+and 161,218 store conflicts. Checking only the much-improved load
+counter would therefore miss the remaining store issue.
+Per-variant averages describe a different aggregation and must not be
+substituted for this launch's measured values.
+
+\textbf{Epoch 5: conflict elimination is not a universal speedup.}
+The supplied epoch-five report has zero shared load and store conflicts
+across all 33 captured Tensor convolutions. However, the representative
+duration is 1.187456 ms, slower than epoch four's 1.042560 ms.
+Registers rise from 80 to 86/thread, measured occupancy falls from
+72.03\% to 49.13\%, and NCU's register residency limit falls from three
+to two CTAs/SM; its shared-memory residency limit also falls from four
+to two. Global-load sectors/request rises from 3.74 to 7.43.
+These observations expose resource/access tradeoffs rather than proving
+that removing conflicts must improve every metric.
+Controlled, isolated repeats are needed to attribute the timing
+difference to a particular edit.
+
+The Tensor rows use
+\path{sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active}
+and its \path{pct_of_peak_sustained_elapsed} counterpart, respectively.
+They measure different denominators, not useful-work roofline attainment.
+The nonzero activity confirms hardware Tensor-pipeline use.
+SM throughput is a separate aggregate metric and is not interchangeable
+with Tensor activity. The final representative DRAM throughput is only
+6.66\%, so saturated DRAM bandwidth is not established as its bottleneck.
+
+\begin{table}[!ht]
+\caption{Matched first-batch Tensor totals: only the 20 convolutions in launches 0--24 of each epoch. Durations exclude support kernels and inter-kernel gaps; they are not normal engine timings~\cite{t4ncu}.}
+\label{tab:t4-conflicts}
+\centering\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Epoch & \shortstack{Conv. sum\\(ms)} & \shortstack{Load\\conflicts} & \shortstack{Store\\conflicts}\\
+\midrule
+1 & 214.004 & 0 & 0\\
+2 & 69.988 & 341,999,616 & 0\\
+3 & 43.675 & 171,877,863 & 887,738\\
+4 & 18.238 & 131,816 & 644,687\\
+5 & 19.146 & 0 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Capture coverage.}
+Each Tensor report contains 40 \emph{total} launches, not 40 Tensor
+convolutions: 33 are convolutions, with the remaining seven comprising
+two normalizations, two max-pools, one average-pool, one FC and one top-5.
+The first 25 launches cover one complete batch; the remainder belongs
+to a partial second batch.
+Table~\ref{tab:t4-conflicts} therefore compares the same 20 convolutions,
+not blindly summed 40-launch captures. Epoch one's zero conflicts
+reflect its lack of shared staging, not superior operand reuse.
+The supplied epoch-five artifact directly verifies 33 conflict-free
+Tensor convolutions. A separate capture is required to establish
+zero conflicts across 40 Tensor convolutions.
+
+\textbf{Normal checker results.}
+Table~\ref{tab:t4-checker} uses the five epoch transcripts in
+\path{T4/}; the explicit T0 reference comes from the naive command in
+\path{T4/T1-CombinedOutput-Transcript.txt}.
+Each run uses 500 dev images, batch 32, one warm-up and three timed
+passes~\cite{t4runs}. The epoch-five engine median improves over epoch
+one by $4107.32/355.36=11.56\times$. Compared with the FP32 naive
+explicit snapshot, the path/precision change gives
+$28828.35/355.36=81.12\times$ lower engine time.
+The representative instrumented convolution-phase ratio is separately
+$121.842208/1.187456=102.61\times$; it must not be reported as a
+whole-engine or precision-isolated Tensor speedup.
+
+\begin{table}[!ht]
+\caption{Checker snapshots against the naive explicit baseline: Tesla T4, dev500, batch 32, one warm-up and three timed passes. Every row reports overall dev PASS; precision differs between baseline and Tensor epochs~\cite{t4runs}.}
+\label{tab:t4-checker}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Ylrr@{}}
+\toprule
+Snapshot / mode & Type & Median ms & Images/s\\
+\midrule
+T0 / im2col-naive & FP32 & 28828.35 & 17.3\\
+Epoch 1 / tensor & FP16 & 4107.32 & 121.7\\
+Epoch 2 / tensor & FP16 & 1352.27 & 369.7\\
+Epoch 3 / tensor & FP16 & 801.81 & 623.6\\
+Epoch 4 / tensor & FP16 & 354.59 & 1410.1\\
+Epoch 5 / tensor & FP16 & 355.36 & 1407.0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+All five Tensor transcripts report 100\% top-1 agreement, finite logits,
+100\% top-5 consistency, and label errors of 19.20\%/3.20\%.
+Their absolute maximum/mean logit errors are
+$3.382\times10^{-2}$/$2.545\times10^{-3}$.
+The 0.22\% engine-time difference between epochs four and five is too
+small to establish a consistent ranking without repeated trials.
+A separate conflict-focused run achieved 1391.2 images/s with five
+timed passes; it is not substituted for the epoch-five three-pass
+transcript.
+
+\textbf{Remaining qualification challenge.}
+End-to-end dev PASS does not resolve the strict FP16 per-layer failures
+recorded in \path{T4/README.md}. FP32 accumulation cannot undo input
+and intermediate FP16 rounding. Byte-identical outputs against a prior
+Tensor version and zero-error sanitizer results are useful regression
+evidence, but do not establish agreement with the official layer
+reference. The unresolved qualification status in
+Sec.~\ref{sec:methods} is retained.
+
+\todo{Insert the actual failing debug tensor names and normalized errors,
+the final resolution or explicit nonqualification, raw sanitizer logs,
+full-validation results, and matched repeated-run variability.
+Add a same-precision baseline if isolating implementation gains.
+Insert original NCU screenshots/roofline plots; the extracted tables
+do not establish a measured percentage of the roofline.}
+
+\subsection{Tier 5: Optional Advanced Optimizations}
+\textit{Optional tier; analysis pending.}
+
+\section{Test Configurations and Measurement Methods}
+\label{sec:methods}
+\subsection{Workload and Notation}
+For each convolution define
+\begin{equation}
+ M=B\,OH\,OW,\qquad N=C_{\mathrm{out}},\qquad
+ K_d=k^2C_{\mathrm{in}}.
+\end{equation}
+The implicit matrix $A[M,K_d]$ contains input patches, and the stored
+weights are $W[N,K_d]$, so convolution computes $AW^\mathsf{T}$ before
+its epilogue. In \code{ConvParams}, \code{p.K} means output channels
+($N$ here), not the reduction dimension $K_d$.
+
+The reduction coordinate follows $(k_h,k_w,c_i)$ order. Invalid spatial
+coordinates and incomplete matrix tiles contribute zero. Bias, optional
+residual addition, and the configured ReLU are applied before output
+storage. These epilogues are already present in the baseline; they are
+not evidence of a separate T5 graph-fusion implementation.
+
+\subsection{Recorded Environment and Timing Boundary}
+The selected throughput transcripts identify a Tesla T4, batch 32, and
+the 500-image \code{dev} set. T0--T3 use FP32, while the T4 Tensor
+transcripts use FP16. They record one warm-up and three timed passes.
+A separate conflict-focused run reported 1391.2 images/s with five
+timed passes, rather than the three passes in those epoch transcripts.
+
+In \path{T4/src/executor.cu}, CUDA events enclose the complete sequence
+of batches, from normalization through top-5. Weights and images are
+uploaded before that timed loop; output files are written afterward.
+Thus ``end-to-end'' here means \emph{engine compute}, not disk-to-disk or
+host-transfer-inclusive latency. A median time covers all 500 images:
+\begin{equation}
+ Q=\frac{500}{t_{\mathrm{median}}/1000}
+ \quad\text{images/s}.
+\end{equation}
+NCU-instrumented durations and sanitizer timings must not replace normal
+event timings in this calculation.
+
+\todo{Record the final GPU model/SM count, driver, CUDA compiler, NCU
+version, OS, build flags, power/clock settings, other GPU workloads, data-pack
+identity, and repetition variability. Do not copy the design specification's
+separate RTX 2080 toolchain into the Tesla T4 environment without verification.}
+
+\subsection{Correctness and Final Qualification}
+The repository specifies per-layer normalized maximum-error limits of
+$10^{-3}$ for FP32 and $2\times10^{-2}$ for FP16, top-1 agreement of at
+least 99.5\%, finite logits, and top-5 consistency with the engine's logits.
+Label-error comparisons must satisfy the checker gates~\cite{repo}.
+The 500-image dev reference has 19.20\% top-1 and 3.20\% top-5 error in
+the saved transcripts; these are not the full-validation reference rates.
+
+The selected FP32 runs and all five T4 epoch dev transcripts report
+100\% top-1 agreement and top-5 consistency, finite logits, and overall
+PASS. FP32 dev logit errors are maximum $3.433\times10^{-5}$ and mean
+$2.595\times10^{-6}$; T4 FP16 errors are maximum $3.382\times10^{-2}$
+and mean $2.545\times10^{-3}$. An absolute logit-error maximum is not
+the normalized per-layer error gate.
+
+\textbf{Unresolved qualification issue.} The T4 README explicitly states
+that strict debug per-layer FP16 reference tolerances still fail due to
+accumulated precision drift, while the end-to-end debug gate passes.
+A regression comparison recorded 25 byte-identical layer dumps relative
+to a prior Tensor implementation, with zero memcheck/racecheck findings.
+Those are useful regression/safety observations, but comparison to the
+prior implementation is not comparison to the official reference, and
+they do not clear the failing layer gates.
+
+\todo{Insert the actual failing tensor names, normalized errors, reference
+scales, checker output, and final resolution or explicit nonqualification.
+Attach raw sanitizer logs and layer-comparison results. Add full 3,925-image
+\code{val} results for each final category, using one warm-up and five timed
+passes. Do not label T4 fully correct until all applicable gates pass.}
+
+\section{Kernel Code Review: Design, Structure, and Iterations}
+\subsection{T0: Direct Convolution and Naive Explicit Baseline}
+\path{conv_direct.cu} assigns each thread one NHWC output, decodes its
+batch/spatial/channel coordinates, and loops over filter taps and input
+channels. It accumulates in a scalar FP32 register, starting from bias.
+The launcher uses 256 threads/block and
+$\lceil MN/256\rceil$ blocks. There is no shared-memory tile.
+
+Adjacent output-channel lanes read the same activation but weight rows
+separated by $K_d$ elements. Cache reuse of activations therefore does
+not cure the inefficient weight access pattern. The implementation is
+simple to inspect and retains explicit padding and epilogue semantics,
+but repeats global-load instructions for nearly every multiply-add.
+
+\path{conv_im2col.cu} contains both \code{im2col\_kernel} and
+\code{gemm\_naive\_epilogue\_kernel}. The first maps a flattened
+$MK_d$ index to a patch coordinate and writes a global patch matrix;
+the second maps a flattened $MN$ index to a serial dot product.
+Each uses 256-thread blocks. Elementwise lowering is also reused by T1.
+This is a comparison baseline, not the optimized T1 GEMM.
+Its strengths are straightforward indexing and separation of lowering
+from multiplication; its costs are a second launch, global scratch, and
+the same strided weight access in the naive GEMM.
+
+\subsection{T1: Explicit im2col and Shared-Memory GEMM}
+The active T1 GEMM in \path{conv_im2col_t1.cu} uses
+$(B_M,B_N,B_K)=(8,32,32)$ and a $(32,8)$ thread block. Grid dimensions
+are $(\lceil N/32\rceil,\lceil M/8\rceil)$. Shared arrays
+\code{tileA[8][32]} and \code{tileW[32][33]} occupy
+$4(8\cdot32+32\cdot33)=5248$ bytes/block, derived from source.
+Each thread computes one output. Contiguous reduction-dimension loads
+fill the tiles; a warp broadcasts one A value and reads 32 padded W rows:
+\begin{lstlisting}
+__syncthreads();
+#pragma unroll
+for (int kk = 0; kk < kTileK; ++kk)
+    acc += tileA[ty][kk] * tileW[tx][kk];
+__syncthreads();
+\end{lstlisting}
+The 33-float W stride spreads those channel-wise reads over distinct
+banks. Out-of-range output threads still participate in both barriers,
+and only the final stores are masked.
+
+\code{im2col-tiled} always uses elementwise lowering.
+\code{im2col} instead selects \code{im2col\_channel\_warp\_kernel}
+when $C\ge32$ and $C\bmod32=0$; otherwise it falls back to elementwise
+lowering, including the three-channel stem. Eight warps/block process
+eight output pixels; neighboring lanes copy neighboring NHWC channels.
+Coordinates are computed once \emph{per lane}, not explicitly broadcast.
+This reduces repeated index decoding relative to one thread/patch element.
+
+\textbf{Recorded iterations.} Source comments say $B_M=4$ and 16 were
+slower than 8; corresponding NCU filenames exist, but a complete numeric
+sweep is not included in the available text. A commented $B_K=64$
+experiment changes both the reduction width and A loading. The T4 README
+reports 186.0 versus 191.9 images/s for the immediately preceding
+$B_K=32$ baseline, with five timed passes and checks passing.
+The 32-wide implementation was retained. These experimental edits are
+not runtime-selectable modes.
+
+\textbf{Strengths and limitations.} T1 exposes coalesced cooperative
+loads and reuse clearly, but still writes and rereads $A$ globally.
+For the stem at batch 32, its FP32 scratch is
+$32\cdot112\cdot112\cdot147\cdot4=235{,}929{,}600$ bytes
+(225 MiB), computed from the workload dimensions.
+The README documents a stem batch cap of 41 from the grid-y limit.
+Larger-batch claims therefore require a changed launch decomposition,
+not merely a larger command-line batch value.
+
+\todo{Add measured 4/8/16-row tile timings, the original 32/64-wide
+comparison logs, lowering versus GEMM time, and T1 bank-conflict counters.}
+
+\subsection{T2: Implicit Gather, Warp Reuse, and Double-Buffered Weights}
+\path{conv_igemm.cu} removes both the global patch matrix and its
+lowering launch. A block has four warps, with lanes mapped to 32 output
+channels. Each warp owns $WR\in\{1,2,4\}$ output pixels, so a CTA
+covers $(4WR)\times32$ outputs and advances $K_d$ by 32.
+The grid is $(\lceil N/32\rceil,\lceil M/(4WR)\rceil)$.
+
+Activation values are gathered into registers, not an A shared tile.
+Each lane supplies one reduction value; shuffles broadcast it to its warp.
+Only W is staged in \code{tileW[2][32][33]}, or 8448 source-derived
+shared bytes/block. The alternating buffers allow one barrier per
+reduction step without overwriting the tile still being consumed.
+\begin{lstlisting}
+const float w = tileW[buf][lane][kk];
+#pragma unroll
+for (int r = 0; r < WR; ++r)
+    acc[r] += __shfl_sync(0xffffffffu, a[r], kk) * w;
+\end{lstlisting}
+Output coordinates are decoded before the reduction loop. An aligned
+specialization handles $C\bmod32=0$; the generic version masks reduction
+tails and handles the RGB stem.
+
+\code{pick\_wr} selects 4 when its grid has at least eight blocks/SM,
+then 2 if its grid has at least four blocks/SM, otherwise 1. This is a
+static heuristic using device SM count, not measured runtime autotuning.
+It balances W reuse against enough blocks for smaller late-layer grids.
+The epoch-1 and epoch-2 T2 transcripts improve from 206.1 to 272.1
+images/s; they do not individually identify which source edit caused
+that improvement.
+
+\textbf{Strengths and limitations.} Eliminating explicit scratch and
+reusing W across pixels reduces materialization costs. Activation gathers,
+shuffle instructions, and coordinate arithmetic still consume issue
+bandwidth. The README documents a stem grid-y batch cap of 83.
+\todo{Map T2 epochs to exact commits and launch configurations; add
+matched T1/T2 DRAM bytes, per-shape durations, shuffle/stall metrics,
+and measured scratch/peak-allocation data.}
+
+\subsection{T3: K4 Register-Tiled Implicit GEMM}
+\label{sec:t3}
+The current \path{conv_igemm_reg.cu} stages both A and W into shared
+memory and retains a private \code{acc[TM]} for each thread.
+It is a \emph{1-D} register tile: one output channel and multiple pixels
+per thread. The design specification's 2-D thread tiles and \code{float4}
+loads remain proposed extensions, not implemented features.
+
+The source fixes $B_N=64$ and $B_K=8$. Configurations
+$(B_M,T_M)=(64,8),(32,8),(16,4)$ use 512, 256, and 256 threads,
+respectively. The first is selected at at least four blocks/SM, the second
+at at least two blocks/SM, otherwise the third. Grid x covers pixels
+and grid y channels, avoiding the earlier pixel-grid-y batch restriction.
+Shared arrays occupy $4(8B_M+64\cdot9)$ bytes, excluding compiler
+allocation effects. Both stage boundaries use block-wide barriers.
+
+The central reuse is one shared W value feeding $T_M$ register outputs:
+\begin{lstlisting}
+const float w = Bs[tx * (kRegTileK + 1) + dot];
+#pragma unroll
+for (int r = 0; r < TM; ++r)
+    acc[r] += As[(ty * TM + r) * kRegTileK + dot] * w;
+\end{lstlisting}
+Output-pixel coordinates are cached before the reduction. An aligned
+path handles $C\bmod8=0$; generic indexing covers the stem and tails.
+Bias initializes every accumulator, and residual/ReLU remain in the
+masked output store.
+
+\textbf{Historical mapping.} In the T3 workspace, K4 resides in
+\path{T3/src/kernels/conv_igemm.cu} and is selected as \code{igemm};
+the T3 README, transcript, and tier-3 archive agree on that naming.
+Its recorded result is 461.5 images/s. T4 preserves the design in the
+separate \code{igemm-reg} path; a new measurement of that port is still
+needed. Directory names or mode names alone are not sufficient to map
+performance to a kernel.
+
+\textbf{Strengths and limitations.} Register reuse increases useful FMAs
+per W shared load. Resource pressure, small $B_K$, and two barriers/step
+may limit further gains. There is no active vector-load path,
+double-buffering, or completed 2-D register-tiling sweep.
+\todo{Add T3 NCU capture, registers/thread, achieved occupancy, spills,
+barrier stalls, per-shape tile results, and a fresh T4-workspace
+\code{igemm-reg} correctness/timing run.}
+
+\subsection{T4: FP16 Tensor-Core Implicit GEMM}
+\label{sec:t4}
+\path{tensor.cu} retains two kernel generations.
+\code{conv\_tensor\_fp16\_kernel}, the original direct-gather kernel,
+assigns one $16\times8$ tile to each warp, with four warps/block.
+It is historical reference code and is \emph{not} called by the current
+launcher. It proves the MMA fragment mapping but repeatedly gathers
+small operand fragments with little inter-warp reuse.
+
+The active \code{conv\_tensor\_staged\_fp16\_kernel} cooperatively
+stages implicit A and stored W tiles, then reuses them across multiple
+warp output tiles. For $N>64$, the launcher uses a $128\times128$
+CTA output tile, a $4\times4$ warp grid, and 512 threads. Otherwise
+it uses $128\times64$, a $4\times2$ warp grid, and 256 threads.
+Each warp computes a $32\times32$ region, comprising eight
+$16\times8$ MMA tiles and 32 FP32 accumulator values/lane.
+$B_K=32$ is retained after a documented unsuccessful 64-wide experiment.
+
+Shared storage is organized in eight-wide reduction fragments, rather
+than the older row-major or one-half-padded layouts left in comments.
+The key shape-dependent policy is:
+\begin{lstlisting}
+constexpr bool PAIR_PACKED = FAST_3X3 || BN > 64;
+using SharedElement =
+    std::conditional_t<PAIR_PACKED, __half2, __half>;
+\end{lstlisting}
+Pair-packed staging is used for aligned $3\times3$ paths and wider
+128-channel tiles. The generic $128\times64$ path keeps scalar halves
+because the pair-packed trial produced conflicts on that warp grid.
+This does not imply vectorized global \code{half2} loads: the active
+gather reads scalar halves and packs them for shared storage/operands.
+
+The fast path requires \code{p.k == 3}, positive $C$, and
+$C\bmod32=0$. Cached spatial/batch coordinates and incremental
+channel/filter counters avoid repeated division/modulo during gathering.
+One lane per four-lane MMA group reads the cached coordinates and
+broadcasts them with warp shuffles. Generic gather remains available for
+the stem, $1\times1$, and unaligned cases. A barrier protects staged
+tile consumption; another protects reuse before the next overwrite.
+
+Packed FP16 register operands feed the inline instruction
+\begin{lstlisting}
+mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32
+\end{lstlisting}
+which multiplies FP16 fragments into FP32 accumulators.
+\code{pack\_half2} packs existing FP16 bit patterns; unlike the
+design-stage description, it is not itself an FP32-to-FP16 converter.
+Bias and residual are converted from FP16 storage to FP32 for the
+epilogue; the output is rounded back to FP16. The FC kernel later writes
+FP32 logits.
+
+The launcher explicitly rejects FP32 Tensor mode and devices below
+compute capability 7.5. CPU emulation uses direct convolution and
+therefore cannot validate warp MMA, shared-memory races, or GPU
+performance. No Ampere-only async copy or newer Tensor instruction is
+required by this implementation.
+
+\textbf{Strengths and limitations.} Larger tiles amortize gather and
+staging costs; the fragment-major/mixed storage addresses observed bank
+conflicts. Static dispatch is coarse, not a per-layer autotuner.
+Generic gathers, synchronization, register/shared capacity, and low
+Tensor-pipeline activity remain tuning targets. Strict FP16 layer
+validation remains unresolved as described in Sec.~\ref{sec:methods}.
+
+\subsection{Remaining Kernels: Normalization, Pooling, FC, and Top-5}
+All remaining kernel files in T4 were reviewed. Their current algorithms
+remain naive; comments describing later fusion do not mean fusion exists.
+
+\textbf{\path{normalize.cu}.}
+\code{normalize\_u8\_kernel} uses one thread/input element and computes
+$(x/255-\mu_c)/\sigma_c$, then converts to the storage type. The block
+size is 256. Contiguous NHWC access is simple and coalescing-friendly.
+Runtime indexing of the by-value mean/std arrays was identified in the
+design specification as a local-memory concern in the baseline profile.
+No constant-memory rewrite or stem fusion is active.
+
+\textbf{\path{pool.cu}.}
+\code{maxpool\_kernel} uses one thread/output and serially checks the
+$3\times3$ neighborhood with out-of-image taps skipped from an initial
+$-\infty$. \code{avgpool\_kernel} uses one thread/(image,channel),
+serially sums the spatial extent in FP32, and divides by its size.
+Both launch 256-thread blocks. Neighboring channels access adjacent
+elements, but maxpool rereads overlapping neighborhoods and avgpool
+retains a serial reduction. Neither shared tiling nor shuffle reduction
+is present.
+
+\textbf{\path{fc_topk.cu}.}
+\code{fc\_kernel} assigns one output logit/thread, performs a serial
+512-element FP32 dot product, and writes FP32 regardless of input storage.
+Its 256-thread launch preserves the output contract but has the same
+strided weight-row issue as naive GEMM. \code{topk\_kernel} uses
+64-thread blocks and one thread/image, performing five scans over
+1,000 logits, excluding earlier selections. Ascending class order and
+strict \code{>} preserve the lower-index tie rule. The algorithm is
+deterministic for the finite logits required by the checker, but exposes
+little parallel work at batch 32.
+
+\textbf{Improvement scope.} Tiled/coalesced FC, parallel average-pool
+reduction, and a parallel top-5 merge are reasonable next experiments,
+not measured improvements. The old baseline's tiny nonconvolution
+time share cannot be assumed after Tensor convolution is accelerated.
+\todo{Add current per-kernel durations and time shares for all five
+nonconvolution kernels, including before/after any actual replacements.}
+
+\section{Performance Results and Tier Progression}
+\label{sec:results}
+\subsection{Recorded Development-Set Results}
+Table~\ref{tab:throughput} reports saved transcript values rather than
+selecting a single unexplained throughput number per directory.
+The direct baseline's 18.6 images/s is a previously documented design-specification
+result; the regenerated T0 transcript independently records 17.1 images/s
+for its explicit naive path~\cite{design,t0runs}.
+These are different paths/runs and are not interchangeable.
+
+\begin{table}[t]
+\caption{Tesla T4 dev snapshots: 500 images, batch 32, one warm-up, three timed passes. All listed transcripts report dev PASS.}
+\label{tab:throughput}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Y l r r@{}}
+\toprule
+Snapshot / mode & Type & Median ms & Images/s\\
+\midrule
+T0 Naive & FP32 & 28828.35 & 17.3\\
+T1 combined / im2col-tiled & FP32 & 2816.21 & 177.5\\
+T1 combined / im2col & FP32 & 2579.55 & 193.8\\
+T2 epoch 1 / igemm & FP32 & 2425.84 & 206.1\\
+T2 epoch 2 / igemm & FP32 & 1837.27 & 272.1\\
+Historical T3 / igemm (K4) & FP32 & 1083.32 & 461.5\\
+T4 epoch 1 / tensor & FP16 & 4107.32 & 121.7\\
+T4 epoch 2 / tensor & FP16 & 1352.27 & 369.7\\
+T4 epoch 3 / tensor & FP16 & 801.81 & 623.6\\
+T4 epoch 4 / tensor & FP16 & 354.59 & 1410.1\\
+T4 epoch 5 / tensor & FP16 & 355.36 & 1407.0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Within the T1 combined transcript, tiled GEMM improves the naive explicit
+path by about $10.3\times$ (28828.35/2816.21), and channel-warp
+lowering improves the tiled-elementwise snapshot by about $1.09\times$
+(2816.21/2579.55). Across the recorded T4 epochs, direct gather to
+epoch 5 improves throughput by about $11.6\times$ (1407.0/121.7).
+These ratios describe those snapshots; they do not isolate every
+individual source change.
+
+A later five-pass conflict-focused run reported 1391.2 images/s.
+The current \path{T4/out/dev/timing.json}
+contains another three-pass snapshot, 1402.0 images/s rounded from
+1401.9965, median 356.6343 ms. That JSON alone does not establish a
+checker PASS or identify a source revision, so it is not substituted
+for the epoch-5 checked transcript. The 1410.1 images/s peak snapshot
+is not proof that epoch 4 is consistently faster than epoch 5.
+
+\todo{Replace the snapshot progression with a matched frozen-code
+ablation, reporting FP32 and FP16 separately, repeated-run variability,
+and the final accepted score. Include a same-precision baseline for
+isolating Tensor implementation effects from storage-precision changes.}
+
+\subsection{Before/After Layer Timing and Memory}
+The design specification includes 11 convolution shape classes plus FC,
+and reports 3.628 GFLOP/image including the repeated convolutions.
+Do not treat one representative launch as the full time of a repeated
+class. The specification's RTX 2080 layer timings are useful baseline
+context but cannot be joined to Tesla T4 optimized timings as speedups.
+
+\begin{table}[t]
+\caption{Required matched layer-level comparison; no measurements are invented. Repeat for all 11 convolution classes and remaining kernels.}
+\label{tab:layer-placeholder}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Y l l l@{}}
+\toprule
+Representative class & T0 ms & Final ms & Speedup\\
+\midrule
+Stem $7\times7$, $3\to64$ & TBD & TBD & TBD\\
+Stage 1 $3\times3$, $64\to64$ & TBD & TBD & TBD\\
+Downsample $1\times1$ & TBD & TBD & TBD\\
+Late $3\times3$, $512\to512$ & TBD & TBD & TBD\\
+Normalize/pools/FC/top-5 & TBD & TBD & TBD\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Source inspection proves no im2col scratch is allocated for
+\code{igemm}, \code{igemm-reg}, or \code{tensor}; the executor only
+allocates that buffer for the three explicit modes. This is not a
+measurement of peak device memory. The executor still allocates
+intermediate graph tensors individually rather than implementing a
+liveness-based buffer-reuse plan.
+\todo{Record peak allocated memory per tier, measured DRAM bytes,
+all layer timings, operation multiplicity, batch, precision, and timer
+method. Distinguish derived scratch sizes from measured traffic.}
+
+\section{Detailed Nsight Compute Analysis}
+\label{sec:ncu}
+\subsection{Available Artifacts and Interpretation Limits}
+The T4 profile folder contains the T0 direct/naive-im2col reports, T1
+4/8/16-row and epoch-2 reports, and Tensor epoch 1--5 reports.
+The T2 workspace additionally contains
+\path{T2/ncu-profile_reports/Final-project-T2-igemm-epoch1.ncu-repz}.
+No T3-specific NCU capture was found in the inspected T3 files.
+The \code{.ncu-repz} artifacts are compressed reports, not text tables.
+The naive and T1 epoch-one/epoch-two reports, original direct T0 report,
+and all five Tensor reports were read offline using NVIDIA's Python
+Report Interface. The extracted comparisons appear in
+Secs.~\ref{sec:t1-performance} and~\ref{sec:t4-performance},
+Tables~\ref{tab:t1-epoch1-ncu}, \ref{tab:t4-ncu}
+and~\ref{tab:t4-conflicts}. This required no new GPU profiling run.
+Only the separate RTX 2080 baseline below remains a transcription
+of the existing design specification.
+
+\subsection{Baseline Findings That Guided T1--T3}
+Table~\ref{tab:baseline-ncu} reproduces selected baseline results from
+the design specification. \emph{All columns in this table describe its
+RTX 2080, batch-32 capture}, not the Tesla T4 throughput runs.
+The specification separately reports a Tesla T4 batch-8 duration of
+29.520 ms for \code{l1b0\_conv1}; differing hardware and batch preclude
+a direct speedup calculation.
+
+\begin{table}[t]
+\caption{Previously documented NCU baseline, RTX 2080, batch 32~\cite{design}. Not a new profile export.}
+\label{tab:baseline-ncu}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Y r r@{}}
+\toprule
+Metric & Stem conv & Stage-1 $3\times3$\\
+\midrule
+Kernel duration (ms) & 36.140 & 106.271\\
+SM throughput (\%) & 20.4 & 6.1\\
+DRAM throughput (\%) & 0.8 & 0.1\\
+Achieved occupancy (\%) & 87.8 & 84.0\\
+Eligible warps/cycle & 0.36 & 0.06\\
+Global load sectors/request & 16.5 & 16.5\\
+L1 hit rate (\%) & 99.8 & 93.6\\
+LG-throttle cycles/issue & 25 & 378\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The naive warp broadcasts an activation but accesses 32 separated weight
+rows: roughly $(1+32)/2=16.5$ sectors/request averaged across the two
+loads, consistent with the documented counter. High occupancy together
+with very few eligible warps and LG throttling argues against simply
+adding more resident threads. It motivated contiguous tile loading,
+shared reuse in T1, and more arithmetic per reused operand in T3.
+Low DRAM utilization does not imply efficient memory access: cache
+hits can coexist with excessive requests and instruction-queue pressure.
+
+The same specification reports about four sectors/request for aligned
+elementwise lowering, yet the naive GEMM remains around 16.4--16.5.
+Optimizing lowering alone therefore cannot repair the baseline GEMM.
+After GEMM improves, materialization becomes a more important cost,
+motivating T2. That reasoning is supported by source structure and
+whole-engine progression; a matched measured T1/T2 traffic reduction is
+still required to quantify it.
+
+\subsection{T4 Iterations and Profile-Guided Changes}
+The complete five-epoch code review and profile-guided progression now
+appear in Sec.~\ref{sec:t4-tier}. Table~\ref{tab:t4-ncu} contains
+directly extracted representative counters. Table~\ref{tab:t4-conflicts}
+compares the same 20 convolutions from the first batch of each capture.
+The epoch-five artifact directly verifies zero shared load/store
+conflicts across 33 Tensor launches within its 40 total launches;
+it does not establish a count of 40 Tensor convolutions.
+Epoch four remains nonzero.
+
+Rejected padding, $B_K$, and coordinate-cache experiments informed the
+final design. Some exploratory profiling overlapped another GPU workload,
+so those timings are directional rather than controlled comparisons.
+These experiments do not replace frozen-code, isolated measurements or
+supply missing source identities.
+
+\begin{figure}[t]
+\centering
+\evidencebox{Additional NCU evidence to insert: T0--T3}{%
+T0 and T1 epoch-one Speed of Light/roofline screenshots appear in
+Figs.~\ref{fig:t1-sol-naive}--\ref{fig:t1-sol-epoch1}.
+Export the remaining matched representative launches. Show Speed of Light,
+Memory Workload Analysis, Scheduler/Warp State Statistics, Launch
+Statistics, and Occupancy. Label hardware, shape, precision, batch,
+source revision, and capture filename.}
+\caption{Placeholder for additional baseline/T1/T2/T3 profiling figures.
+The documented baseline values are already shown in Table~\ref{tab:baseline-ncu}.}
+\label{fig:ncu-fp32}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\evidencebox{NCU evidence to insert: final T4}{%
+Insert original NCU screenshots or plots for the representative
+launches already extracted in Sec.~\ref{sec:t4-performance}.
+Label exact Tensor activity denominators and shared load/store counts.
+The epoch-5 artifact verifies 33 conflict-free Tensor convolutions,
+not 40; do not relabel the nonzero epoch-4 results.}
+\caption{Placeholder for verified final T4 profiling screenshots or
+plots. Directly extracted epoch results appear in Table~\ref{tab:t4-ncu}.}
+\label{fig:ncu-tensor}
+\end{figure}
+
+\subsection{Metrics, Optimization Decisions, and Confirmation}
+The final analysis must preserve a causal chain: observation, proposed
+change, matched measurement, correctness check, and acceptance/rejection.
+The existing evidence supports the following interpretation:
+\begin{itemize}
+\item \textbf{Duration and throughput:} staged reuse accompanies the
+large T4 dev gains, but normal engine timing, not profiler timing,
+establishes images/s. Small peak-snapshot differences need repeated runs.
+\item \textbf{DRAM bytes, sectors/request, L1/L2 hits:} distinguish
+coalescing, caching, and eliminated explicit patch traffic. Neither source
+reuse nor a high hit rate alone proves a particular byte reduction.
+\item \textbf{Shared bank conflicts:} motivated changing fragment layout
+and specializing shared representation. Check both stores and loads for
+every specialization; zero conflicts need not maximize engine throughput.
+\item \textbf{Tensor activity/instructions:} MMA in source establishes the
+intended operation; executed-instruction counters and pipeline activity
+are needed for hardware confirmation. Active-cycle and elapsed-cycle
+percentages cannot be interchanged.
+\item \textbf{Registers, shared bytes, occupancy, spills, and stalls:}
+larger tiles trade reuse for capacity and parallelism. Inspect local
+load/store traffic and issue/barrier stalls instead of maximizing
+occupancy as an isolated objective.
+\end{itemize}
+
+\todo{Extend the extracted T1/T4 comparisons to all representative shapes
+and complete numeric NCU tables for T2/T3. For each additional shape,
+record exact counter name/unit, kernel duration, DRAM read/write bytes,
+sectors/request, L1/L2 hit rates, shared load/store conflicts, registers,
+shared bytes, achieved occupancy, spill traffic, eligible warps, dominant
+stalls, and FP32/Tensor activity. Preserve explicit launch coverage and
+load/store totals when extending the verified epoch-five conflict results.}
+
+\subsection{Arithmetic Intensity and Roofline}
+For a convolution, useful GEMM work is
+\begin{equation}
+ \begin{aligned}
+ F&=2MNK_d,\qquad P=\frac{F}{t_{\mathrm{kernel}}},\\
+ AI_{\mathrm{measured}}&=\frac{F}{D_{\mathrm{read}}+D_{\mathrm{write}}}.
+ \end{aligned}
+\end{equation}
+Count all repeated class launches consistently. For explicit im2col,
+compare the combined lowering-plus-GEMM duration and traffic, rather than
+excluding the cost that implicit GEMM removes. State whether auxiliary
+epilogue operations are counted.
+
+The design specification estimates 3.628 GFLOP/image and compulsory-traffic
+arithmetic intensities, and uses an FP32 T4 ridge estimate of roughly
+25 FLOP/byte (8.1 TFLOP/s divided by 320 GB/s). These are theoretical
+context, not measured optimized roofline points. FP16 Tensor results
+require an appropriate Tensor-compute ceiling and actual storage/traffic;
+the FP32 ridge cannot simply be reused. Cache-level and DRAM rooflines
+also have different byte denominators.
+
+The supplied T0 and T1 epoch-one overview rooflines appear in
+Figs.~\ref{fig:t1-sol-naive} and~\ref{fig:t1-sol-epoch1}.
+Their performance increase at similar arithmetic intensity is discussed
+in Sec.~\ref{sec:t1-performance}.
+
+\begin{figure}[t]
+\centering
+\evidencebox{Additional roofline plots to insert}{%
+Extend the supplied T0/T1 epoch-one overview plots with remaining T1
+epochs, T2/T3 FP32 points and T4 FP16-Tensor points using
+matched Tesla T4 launches. Label shape, batch, precision, traffic level,
+FLOP convention, compute/bandwidth ceilings, and capture. No roofline
+points have been fabricated in this starter.}
+\caption{Placeholder for additional precision-appropriate, measured
+per-tier/per-kernel rooflines.}
+\label{fig:roofline}
+\end{figure}
+
+\section{Discussion: Challenges, Outcomes, and Remaining Work}
+\subsection{Challenges Encountered and Their Status}
+\textbf{Global access inefficiency.} Baseline analysis identified
+strided weight rows and LG queue pressure despite high occupancy.
+T1 stages padded tiles; T2 removes materialization; T3 reuses W across
+register outputs. The saved dev snapshots improve, but complete matched
+per-tier hardware-counter confirmation remains pending.
+
+\textbf{More tiling was not always better.} T1 comments retain rejected
+4/16-row experiments; the documented 64-wide reduction trial lost to the
+32-wide baseline despite passing checks. T4 also retains $B_K=32$ after
+a failed wider-reduction experiment. These outcomes justify measuring
+resource/reuse tradeoffs rather than assuming a larger tile wins.
+
+\textbf{Tensor instructions were initially underfed.} The first Tensor
+dev snapshot, 121.7 images/s, was below the historical FP32 K4 snapshot.
+Shared operand staging, larger output tiles, and cheaper gather indexing
+addressed that gap. The comparison is cross-precision and cross-snapshot,
+not a controlled claim about hardware peak efficiency.
+
+\textbf{FP16 bank conflicts required more than padding.} Row padding did
+not repair the MMA access pattern. Fragment-major staging reduced the
+documented conflicts, while mixed packed/scalar staging and leader-lane
+coordinate broadcasts targeted residual specialization-specific cases.
+The final zero-conflict claim still needs its exact raw capture linked.
+
+\textbf{Precision validation is incomplete.} Dev top-1 agreement and
+finite logits pass, but strict FP16 layer tolerances remain a known
+failure. FP32 accumulation cannot undo FP16 input/storage rounding.
+No completed remedy is documented; qualification and the numerical
+diagnosis remain open, not silently waived.
+
+\textbf{Launch limits and reproducibility.} Grid-y decomposition bounds
+large-batch T1/T2 stem launches. T3/T4 instead place pixel tiles on grid x.
+Historical mode renaming, independently overwritten timing files,
+different pass counts, and exploratory concurrent workloads complicate
+comparison. This report separates them instead of inventing one final
+benchmark record.
+
+\todo{Add team-specific challenges not captured by code or logs:
+integration/debugging incidents, exact symptoms, failed attempts,
+resolutions, ownership, and dates. Leave unresolved issues marked with
+their actual outcome/status.}
+
+\subsection{Design-Specification Commitments Versus Delivered Code}
+The delivered T4 workspace contains explicit GEMM, implicit gather,
+1-D register tiling, and staged Tensor MMA paths. The original 2-D
+register-tile sweep, \code{float4} load variants, constant-bias storage
+experiments, cache-policy sweeps, and broad batch sweeps are not established
+by the inspected implementation/evidence. They remain unverified
+experiments or future work, not completed optimization claims.
+
+T5 was a stretch goal. Stem-convolution/maxpool fusion, shared
+downsample-input reads, parallel shuffle avgpool/top-5, general graph
+launch fusion, and runtime/per-shape autotuning are not present in the
+reviewed T4 execution path. Convolution epilogues and coordinate shuffles
+do not establish completion of those graph-level requirements.
+
+\subsection{Priority Improvements}
+First resolve FP16 reference-layer failures and preserve full-validation
+evidence. Next profile the frozen code to identify which shapes are
+limited by indexing/issue, staging, or resource pressure, then compare
+tile choices under isolated repeated runs. Reassess nonconvolution
+time share before implementing FC/reduction/fusion work. Any new path
+must preserve padding, residual semantics, finite FP32 logits, and the
+top-5 tie rule.
+
+\section{Author Contributions}
+The updated responsibility allocation assigns Jasmine Soh the T2--T3
+convolution/GEMM paths, fused epilogues, executor integration, and final
+presentation/artifact assembly; Julian Soh T1 explicit im2col and tiled
+SGEMM with fused epilogues, the T4 Tensor path, FP16 conversion, and
+project management; and Colin Rocks normalization,
+pooling, FC/top-5, T5 fusion and tuning, correctness checks, benchmarks,
+and NCU reports. The design specification, presentation, and report
+remained shared tasks. This allocation supersedes the original proposal's
+role assignments~\cite{proposal}. These are \emph{planned ownership}
+records, not an independently verified account of completed work.
+\todo{Replace this paragraph with each member's final actual contributions,
+including unchanged starter kernels, profiling/validation performed,
+reviews, report/presentation work, and any departures from the plan.}
+
+\section{Conclusion}
+The source and saved dev runs document a progression from global-memory
+dot products to shared reuse, implicit patch gathering, per-thread
+register reuse, and staged FP16 MMA. The strongest supported optimization
+story is that operand supply, indexing, and shared layout matter as much
+as selecting the arithmetic instruction. T4 epoch 5 reports 1407.0
+images/s with a dev end-to-end PASS, but this starter does not claim
+final submission acceptance, full-validation completion, or resolution
+of the known FP16 layer failures.
+\todo{Insert the frozen-code result, accepted tiers/categories, verified
+speedups and roofline conclusions, final limitations, and the principal
+lesson from the oral presentation after the remaining evidence is added.}
+
+\appendices
+\section{Evidence Index and Reproduction}
+All paths below are repository-relative unless stated otherwise.
+
+\textbf{Code reviewed:} all nine \code{.cu} files in
+\path{T4/src/kernels/}: direct convolution, naive im2col/GEMM,
+T1 explicit GEMM, T2 implicit GEMM, T3 register GEMM, Tensor convolution,
+normalization, pooling, and FC/top-5. Mode mapping, scratch allocation,
+and timing were checked in \path{T4/src/executor.cu};
+shared interfaces in \path{T4/include/kernels.h}.
+
+\textbf{T0/T1 timing:}
+\path{submissions/T0/T0-output-transcript.txt};
+\path{T4/T1-CombinedOutput-Transcript.txt};
+\path{T4/T1-output-transcript.txt} (188.7 images/s);
+\path{T4/T1-output-transcript-Epoch2.txt} (192.8 images/s).
+The last two are separate runs, not replacements for the 193.8 images/s
+combined-transcript snapshot.
+
+\textbf{T2/T3 timing and mapping:}
+\path{T2/T2-output-transcript-epoch1.txt};
+\path{T2/T2-output-transcipt-epoch2.txt} (spelling as stored);
+\path{T3/T3-output-transcript.txt};
+\path{T3/README.md}; \path{T3/src/kernels/conv_igemm.cu}.
+
+\textbf{T4 checked timing:}
+\path{T4/T4-output-transcript-epoch1.txt};
+\path{T4/T4-output-transcript-epoch2.txt};
+\path{T4/T4-output-Transcript-epoch3.txt};
+\path{T4/T4-output-Transcript-epoch4.txt};
+\path{T4/T4-output-Transcript-epoch5.txt}.
+
+\textbf{Profiling:} baseline/T1 and Tensor epoch 1--5 binaries in
+\path{T4/ncu-profile_reports/}; T2 epoch-1 binary in
+\path{T2/ncu-profile_reports/}. Design-specification baseline summaries
+are in \path{Design_Specifications/ResNet18_Project_Design_Specification.tex}.
+Extracted Tesla T4 counters and capture identities are recorded in
+\path{Final_Report/T1_Nsight_Comparison.json} and
+\path{Final_Report/T4_Nsight_Comparison.json}.
+Filenames alone do not establish a frozen source revision/build identity.
+
+\textbf{Suggested final reruns on a CUDA/T4 host:}
+from the repository root, set \code{PACK} to the official data-pack
+directory and \code{ENGINE} to the frozen T4 binary. Build with
+SM 7.5 and FP16 enabled if testing Tensor mode, then run:
+\begin{lstlisting}[language=bash]
+python3 T4/tools/check.py --pack "$PACK" \
+  --engine "$ENGINE" --out out/final-debug \
+  --set debug --layers --batch 8 \
+  --precision fp16 --conv tensor
+python3 T4/tools/check.py --pack "$PACK" \
+  --engine "$ENGINE" --out out/final-val \
+  --set val --batch 32 --iters 5 --warmup 1 \
+  --precision fp16 --conv tensor
+\end{lstlisting}
+These commands are a reproduction procedure, not runs completed for
+this report. Use distinct output directories per tier and revision.
+Repeat with \code{--precision fp32} and the intended mode for FP32.
+For NCU, export the matching report's raw and summary tables on a host
+with a compatible version; decompress \code{.ncu-repz} first if required.
+Record exact collection filters and metric names before aggregating.
+
+\begin{thebibliography}{99}
+\bibitem{proposal}
+Team 8, ``EE 524 resNet-18 Project Proposal,'' version 1.0,
+Nov. 19, 2026, secs. 2--4.
+Local artifact: \path{EE 524 resNet-18 Project Proposal.pdf}.
+\bibitem{repo}
+Team 8, ``EE 524 ResNet-18 CUDA Inference Engine,'' repository README,
+local project source. \url{https://github.com/juliansoh/EE524-ResNet18-Project}.
+\bibitem{spec}
+University of Washington, EE 524, ``ResNet-18 Final Project
+Specification,'' course project materials, Autumn 2026.
+Local artifact: \path{artifacts/resnet18_project/Au26_GPUCompute_ResNet18_FinalProject_Spec.pdf}.
+\bibitem{design}
+C. Rocks, J. Soh, and J. Soh, ``ResNet-18 Inference Engine:
+Project Design Specification,'' Team 8, Nov. 30, 2026.
+Local source: \path{Design_Specifications/ResNet18_Project_Design_Specification.tex}.
+\bibitem{template}
+``TeX Report Template,'' local Mechatronics lab-report template,
+\path{Documents/dev/EE-345-316-Mechatronics/TeX Report Template/report.tex}.
+Organizational reference only; original class is \code{article}.
+\bibitem{t0runs}
+Team 8, ``T0 naive global-memory GEMM, regenerated with
+\code{--conv im2col},'' saved checker transcript,
+\path{submissions/T0/T0-output-transcript.txt}.
+\bibitem{t1runs}
+Team 8, ``T1 combined checker output,'' saved naive, epoch-one and
+epoch-two development-set runs.
+Local artifact: \path{T1/T1-CombinedOutput-Transcript.txt}.
+\bibitem{t1ncu}
+Team 8, saved Nsight Compute reports in \path{T4/ncu-profile_reports/}:
+\path{Final-project-T0-im2col-naive-Batch32.ncu-repz},
+\path{Final-project-T1-im2col-tiled-Batch32.ncu-repz}, and
+\path{Final-project-T1-im2col-8x32-epoch2.ncu-repz}.
+Counters extracted offline with NVIDIA's Python Report Interface
+2026.4.0; provenance and units:
+\path{Final_Report/T1_Nsight_Comparison.json}.
+\bibitem{t4runs}
+Team 8, saved checker transcripts:
+\path{T4/T4-output-transcript-epoch1.txt},
+\path{T4/T4-output-transcript-epoch2.txt},
+\path{T4/T4-output-Transcript-epoch3.txt},
+\path{T4/T4-output-Transcript-epoch4.txt}, and
+\path{T4/T4-output-Transcript-epoch5.txt}.
+Naive explicit comparison: \path{T4/T1-CombinedOutput-Transcript.txt}.
+\bibitem{t4ncu}
+Team 8, saved Nsight Compute reports in
+\path{T4/ncu-profile_reports/}:
+\path{Final-project-T4-tensor-epoch1.ncu-repz} through
+\path{Final-project-T4-tensor-epoch5.ncu-repz}, and original
+direct baseline \path{Final-project-T0-Profile.ncu-repz}.
+Read offline with NVIDIA's Python Report Interface 2026.4.0.
+Source hashes, metric names/units, launch coverage and checker provenance:
+\path{Final_Report/T4_Nsight_Comparison.json}.
+\end{thebibliography}
+\end{document}

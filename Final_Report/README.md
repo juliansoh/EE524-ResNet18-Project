@@ -1,0 +1,98 @@
+# Team 8 final report starter
+
+- [Compiled PDF](ResNet18_Final_Report.pdf)
+- [Editable LaTeX source](ResNet18_Final_Report.tex)
+
+## Standalone learning guides
+
+- [T1 epoch 1](T1-epoch1.pdf) ([LaTeX source](T1-epoch1.tex)):
+  naive GEMM to shared-memory tiled GEMM.
+- [T1 epoch 2](T1-epoch2.pdf) ([LaTeX source](T1-epoch2.tex)):
+  elementwise to warp-per-patch lowering, keeping the tiled GEMM unchanged.
+
+These plain-language guides are separate from the final report. They include
+original-line-number source excerpts, worked examples, and saved measurements.
+Build either guide with the same command below, replacing the source filename.
+
+## Build
+
+From this directory, with a TeX distribution containing IEEEtran and latexmk:
+
+```bash
+latexmk -pdf -interaction=nonstopmode -halt-on-error ResNet18_Final_Report.tex
+latexmk -c ResNet18_Final_Report.tex
+```
+
+The source does not require the external lab template, external code listings,
+or a separate bibliography file to compile. Keep the included `figures/`
+directory beside the LaTeX source; it contains the supplied profiling screenshots.
+
+## Template and evidence
+
+The local template found was
+`~/Documents/dev/EE-345-316-Mechatronics/TeX Report Template/report.tex`.
+It uses a two-column `article` class, not IEEEtran. The report adapts its
+introduction/methods/results/discussion/contributions organization while using
+IEEEtran's two-column page layout. The ruled title block, spaced author row,
+italic affiliation, and left-aligned numbered sans-serif section headings follow
+the EE316 template rather than standard IEEE conference heading typography.
+The title-block identity follows the Team 8 design specification, with the document
+type changed to final report; the date is generated at compilation with `\today`.
+
+The report reviews every kernel source file under `T4/src/kernels/`, including
+retained experiments and unchanged operations. It uses saved checker transcripts,
+local submission metadata, source comments, and the design specification.
+Section 2.1.2 also contains counters extracted directly from the
+saved naive and T1 Nsight reports using NVIDIA's Python Report Interface
+(`ncu-report` 2026.4.0). [Extracted evidence](T1_Nsight_Comparison.json) records
+counter names/units, capture identities, source hashes and derived formulas.
+All three profiles now use Tesla T4, FP32, dev set, batch 32, one iteration and
+zero warmup. The naive and epoch-one columns use the new `Batch32` reports in
+`T4/ncu-profile_reports/` (40 launches each); epoch two contains 45 launches.
+Representative layers are matched directly, and aggregate comparisons use only
+the common first 40 launches (19 convolution pairs, normalization and maxpool).
+The checker comparison separately uses matched dev500, batch-32 runs with one
+warmup and three timed passes.
+Section 2.1.2 includes the supplied T0 and T1 epoch-one Speed of Light screenshots
+with their roofline graphs. Yellow LaTeX overlays highlight the SM-throughput/
+duration rows, DRAM throughput, and achieved-performance points without modifying
+the original PNGs in `figures/`. Captions and discussion distinguish SM utilization
+from FP32 peak performance and explain the upward roofline shift at similar
+arithmetic intensity.
+
+Section 2.4 covers all five T4 epochs using the five T4 checker transcripts, current
+`T4/src/kernels/tensor.cu` with original-line-number excerpts, and directly
+extracted counters from all five Tensor profiles.
+[T4 extracted evidence](T4_Nsight_Comparison.json) records source hashes,
+counter names/units, capture coverage, checker provenance and formulas.
+Its primary baseline is the batch-32 FP32 naive explicit-im2col capture used
+in Section 2.1; Tensor uses FP16 operands and FP32 accumulation, so ratios
+do not isolate precision from implementation. The original direct T0 profile
+uses debug/batch 8 and is contextual only.
+Each Tensor profile contains 40 total launches, including 33 convolutions.
+Aggregate epoch comparisons use only the first complete batch: 20 convolutions
+within the first 25 launches. Epoch five verifies zero shared load/store
+conflicts across all 33 captured Tensor convolutions, not 40 convolutions.
+Epoch four is not conflict-free.
+
+The separate RTX 2080 metrics remain attributed to the design specification.
+No GPU runs were performed locally while preparing the report.
+
+## Finish before submission
+
+Search the source for `\todo{` (rendered as **[TO COMPLETE]**) and `TBD`.
+Additional profiling screenshots, rooflines, and missing layer timings have
+visible placeholders, not fabricated data. The T0/T1 epoch-one Speed of Light
+screenshots and overview rooflines are already included. In particular:
+
+- Confirm actual submitted/accepted tiers. The archive currently in
+  `T4/submissions/` declares tier 1, not tier 4.
+- Resolve and document the FP16 strict per-layer failures noted in `T4/README.md`;
+  dev end-to-end PASS is not a substitute.
+- Preserve the historical T3 mapping: its `--conv igemm` is K4 register tiling;
+  that design is exposed as `--conv igemm-reg` in the current T4 workspace.
+- Preserve the verified capture coverage when reporting zero conflicts:
+  epoch five proves zero conflicts for 33 convolutions within 40 total
+  launches; epoch four remains nonzero.
+- Add matched frozen-code benchmarks, full validation, per-tier/per-kernel NCU
+  exports and rooflines, actual team contributions, and final submission identity.

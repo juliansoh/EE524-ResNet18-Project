@@ -1,0 +1,647 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.7in,headheight=15pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype}
+\usepackage{amsmath,array,booktabs,tabularx}
+\usepackage{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\usepackage{enumitem,fancyhdr}
+\usepackage{hyperref}
+\definecolor{navy}{HTML}{15334E}
+\definecolor{teal}{HTML}{087F8C}
+\definecolor{pale}{HTML}{EAF6F6}
+\definecolor{orange}{HTML}{B85C13}
+\definecolor{cream}{HTML}{FFF4E8}
+\definecolor{muted}{HTML}{536675}
+\hypersetup{colorlinks=true,linkcolor=teal,urlcolor=teal,
+  pdftitle={T1-epoch1},
+  pdfsubject={A plain-language walkthrough from naive GEMM to shared-memory tiled GEMM}}
+\DisableLigatures{encoding=T1,family=lmtt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{navy}\textbf{T1-epoch1}}
+\fancyhead[R]{\small\color{muted}Naive to shared-memory GEMM}
+\fancyfoot[L]{\footnotesize\color{muted}Standalone learning guide; not part of the final report}
+\fancyfoot[R]{\small\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist[itemize]{leftmargin=1.5em,itemsep=3pt,topsep=3pt}
+\setlist[enumerate]{leftmargin=1.7em,itemsep=4pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.18}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\page}[1]{\clearpage\section{#1}}
+\newcommand{\lead}[1]{{\large\color{teal}\textbf{#1}}\par}
+\newtcolorbox{idea}[1][The main idea]{colback=pale,colframe=teal,
+  title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+  left=9pt,right=9pt,top=6pt,bottom=6pt}
+\newtcolorbox{caution}[1][Do not mix these up]{colback=cream,colframe=orange,
+  title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+  left=9pt,right=9pt,top=6pt,bottom=6pt}
+\lstset{language=C++,basicstyle=\ttfamily\fontsize{8}{10}\selectfont,
+  keywordstyle=\color{teal}\bfseries,commentstyle=\color{muted},
+  stringstyle=\color{orange},numbers=left,numberstyle=\tiny\color{muted},
+  numbersep=6pt,xleftmargin=16pt,frame=single,rulecolor=\color{teal!35},
+  backgroundcolor=\color{black!2},breaklines=true,columns=fullflexible,
+  keepspaces=true,showstringspaces=false,tabsize=4,
+  aboveskip=7pt,belowskip=7pt}
+
+\begin{document}
+{\Huge\bfseries\color{navy}T1-epoch1\par}
+{\Large From naive GEMM to shared-memory tiling\par}
+{\color{muted}A plain-language guide to the current T1 CUDA source.
+Prepared December 13, 2026.\par}
+
+\section{The change in one sentence}
+\lead{Do the same multiplication, but stop asking global memory for the
+same ingredients over and over.}
+
+Think of global memory as a large supply room, shared memory as a
+workbench used by one team, and each thread's accumulator as its own
+running tally.
+
+\begin{tabularx}{\textwidth}{@{}YY@{}}
+\toprule
+\textbf{Naive GEMM: everyone fetches separately} &
+\textbf{Tiled GEMM: the team stocks a workbench}\\
+\midrule
+Each thread fetches the two numbers for its next multiply from global
+memory, adds the product to its own total, then repeats. &
+Threads cooperate to bring a small batch of numbers into shared
+memory. They reuse that batch for many multiplies before replacing it.\\
+\bottomrule
+\end{tabularx}
+
+\begin{idea}[What changes, and what does not?]
+\textbf{Unchanged:} the convolution mathematics, the original elementwise
+im2col lowering, one output value per GEMM thread, bias, optional residual
+addition, optional ReLU, and a final global-memory output store.
+
+\textbf{Changed:} how GEMM threads are grouped and how they obtain and
+reuse their A and weight values.
+\end{idea}
+
+\begin{center}
+\begin{tabular}{c}
+Input image in global memory\\
+$\downarrow$\\
+\textbf{Same original lowering}: copy patches into global matrix A\\
+$\downarrow$\\
+\textbf{Naive:} global loads for every dot-product step\\
+\textbf{Epoch 1:} cooperative global loads $\to$ SMEM tiles $\to$ dot products\\
+$\downarrow$\\
+Bias already in the accumulator; optional residual and ReLU\\
+$\downarrow$\\
+Final output in global memory
+\end{tabular}
+\end{center}
+
+\textbf{Scope.} This guide concerns the FP32, GPU epoch-one path selected
+by \code{--conv im2col-tiled}. It does not explain the later warp-per-patch
+lowering optimization. Small examples are teaching examples, not measured
+project inputs or benchmarks. All code excerpts retain their original
+source line numbers.
+
+\page{What are A, W and the output?}
+\lead{A row is one input patch. A stored W row is one filter.}
+
+Lowering copies each convolution patch into one row of A. This is not
+simply flattening the entire image once: overlapping patches can duplicate
+input values. Lowering performs indexing and copying, including padding,
+but not the convolution multiply-accumulates.
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Name & Meaning in this code\\
+\midrule
+$M$ & Number of output positions across the batch: $B\cdot OH\cdot OW$.\\
+$N$ & Number of output channels, or filters. This is \code{p.K}.\\
+$K_d$ / \code{Kdim} & Values in one flattened patch/filter: $k\cdot k\cdot C$.\\
+\code{A[m][kk]} & One value in output position $m$'s input patch.\\
+\code{W[n][kk]} & The matching coefficient in filter $n$.\\
+\code{out[m][n]} & One output position, one output channel.\\
+\bottomrule
+\end{tabularx}
+
+Ignoring the optional epilogue for a moment, the calculation is:
+\[
+out[m,n]=bias[n]+\sum_{kk=0}^{K_d-1} A[m,kk]W[n,kk].
+\]
+\textbf{In words:} multiply matching entries from one patch and one
+filter, then add all those products.
+
+\subsection*{A tiny numerical example}
+Use already-lowered A and stored weights W:
+\[
+A=\begin{bmatrix}1&2&3&4\\5&6&7&8\end{bmatrix},
+\qquad
+W=\begin{bmatrix}2&0&1&-1\\0&1&2&1\end{bmatrix}.
+\]
+There are two patch rows, two filters and four values per dot product:
+$M=2$, $N=2$, $K_d=4$. With zero bias and no residual/ReLU:
+\[
+Y=\begin{bmatrix}
+1(2)+2(0)+3(1)+4(-1) & 1(0)+2(1)+3(2)+4(1)\\
+5(2)+6(0)+7(1)+8(-1) & 5(0)+6(1)+7(2)+8(1)
+\end{bmatrix}
+=\begin{bmatrix}1&12\\9&28\end{bmatrix}.
+\]
+
+\begin{caution}[Why this is still matrix multiplication]
+Mathematically, $Y=AW^\mathsf{T}$. The code keeps W stored as filter
+rows and indexes it accordingly. It does \textbf{not} need to physically
+transpose the weight array.
+\end{caution}
+
+\textbf{The meaning of \code{kk}:} which matching patch/filter pair is
+being multiplied. It is not the output channel and not the output
+position. For $Y[0,0]$, reduction index 2 selects A's value 3 and W's
+value 1.
+
+\page{First, follow the naive GEMM thread}
+\lead{One worker owns one answer and fetches every ingredient itself.}
+
+Source: \path{T1/src/kernels/conv_im2col.cu}, lines 25--35.
+
+\begin{lstlisting}[firstnumber=25,label={lst:naive},
+  caption={The original naive GEMM core.}]
+    long long i = blockIdx.x * (long long)blockDim.x + threadIdx.x;
+    if (i >= M * N) return;
+    int n = (int)(i % N);
+    long long m = i / N;
+    const T* a = A + m * Kdim;
+    const T* w = W + (long long)n * Kdim;
+    float acc = to_f32(bias[n]);
+    for (long long kk = 0; kk < Kdim; ++kk) acc += to_f32(a[kk]) * to_f32(w[kk]);
+    if (epi == Epi::AddRelu) acc += to_f32(skip[i]);
+    if (epi != Epi::None) acc = fmaxf(acc, 0.0f);
+    out[i] = from_f32<T>(acc);
+\end{lstlisting}
+
+\begin{enumerate}
+\item \textbf{Find the answer assigned to this thread: lines 25--28.}
+The flattened output index \code{i} becomes row \code{m} and filter
+\code{n}. If $N=2$ and $i=1$, this is $Y[0,1]$.
+\item \textbf{Find the two lists: lines 29--30.}
+\code{a} points at patch row $m$; \code{w} points at filter row $n$.
+The multiplication uses two stored rows, even though its mathematical
+description is row-by-column multiplication.
+\item \textbf{Start the private total: line 31.}
+\code{acc} starts with that filter's bias. It is a thread-private FP32
+variable, normally held in a register.
+\item \textbf{Walk the entire dot product: line 32.}
+For each \code{kk}, read one A entry and one W entry through global
+memory pointers, multiply them, and add to \code{acc}.
+\item \textbf{Finish and store: lines 33--35.}
+Apply the optional residual and ReLU, then write one output.
+\end{enumerate}
+
+\begin{idea}[Where is the waste?]
+To calculate $Y[0,0]$ and $Y[0,1]$, two threads both need A row 0.
+To calculate $Y[0,0]$ and $Y[1,0]$, two threads both need filter row 0.
+The naive source issues its own loads for every output rather than
+explicitly sharing those ingredients between threads.
+\end{idea}
+
+\textbf{Important nuance:} repeated global-load instructions do not
+necessarily mean repeated trips to DRAM. Hardware caches can satisfy
+some requests. Tiling improves explicit reuse and access organization;
+it does not make the baseline's caches disappear.
+
+\page{Give a block a small output rectangle}
+\lead{A block becomes a team of 256 workers producing 8 rows by 32 channels.}
+
+In \path{T1/src/kernels/conv_im2col_t1.cu}, lines 50--53 set
+\code{kTileM=8}, \code{kTileN=32} and \code{kTileK=32}.
+The launch uses \code{block(32,8)}.
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Quantity & Plain-language meaning\\
+\midrule
+8 output rows & Eight consecutive flattened output positions.\\
+32 output columns & Thirty-two consecutive output channels.\\
+32 reduction values & How many ingredients are staged per patch/filter at once.\\
+256 threads & $8\cdot32$ workers; each still owns one output.\\
+\bottomrule
+\end{tabularx}
+
+Source: \path{T1/src/kernels/conv_im2col_t1.cu}, lines 62--74.
+\begin{lstlisting}[firstnumber=62,label={lst:setup},
+  caption={Shared workbenches and each thread's output coordinates.}]
+    __shared__ float tileA[kTileM][kTileK];
+    // W is stored [N,K]. A (kTileK + 1)-float row stride makes W[n][kk] accesses
+    // hit distinct banks when the warp reads 32 different output channels.
+    __shared__ float tileW[kTileN][kTileK + 1];
+
+    const int tx = threadIdx.x;
+    const int ty = threadIdx.y;
+    const int tid = ty * kTileN + tx;
+    const long long row0 = (long long)blockIdx.y * kTileM;
+    const long long col0 = (long long)blockIdx.x * kTileN;
+    const long long m = row0 + ty;
+    const long long n = col0 + tx;
+    float acc = n < N ? to_f32(bias[n]) : 0.0f;
+\end{lstlisting}
+
+\textbf{What those names mean:}
+\begin{itemize}
+\item \code{row0}, \code{col0}: the top-left corner of the block's output rectangle.
+\item \code{ty}: which of its eight output rows this thread owns.
+\item \code{tx}: which of its 32 output channels this thread owns.
+\item \code{tid}: a flat worker number used to divide up loading jobs.
+\item \code{tileA}, \code{tileW}: shared operand storage for this block only.
+\end{itemize}
+
+\begin{idea}[An actual thread to follow]
+For the first block, \code{row0=0} and \code{col0=0}.
+Thread \code{(tx=5,ty=3)} owns $Y[3,5]$, has \code{tid=101},
+and begins with \code{bias[5]}. It keeps this same output assignment
+through every reduction phase.
+\end{idea}
+
+One warp is 32 threads; because x has length 32, a warp here shares one
+\code{ty} and spans all 32 channels. Warps already exist in epoch-one
+GEMM. This is separate from the later warp-based \emph{lowering} change.
+
+\page{Stock the shared workbenches together}
+\lead{A thread has two jobs: help load the team's data, then compute its own answer.}
+
+\textbf{A loading:} the outer loop moves through the dot product in
+32-value chunks. Each thread loads one A value for its row.
+Source: tiled file, lines 76--78.
+\begin{lstlisting}[firstnumber=76,label={lst:load-a},
+  caption={Begin a reduction phase and load its A tile.}]
+    for (long long k0 = 0; k0 < Kdim; k0 += kTileK) {
+        // Baseline A load for kTileK = 32:
+        tileA[ty][tx] = (m < M && k0 + tx < Kdim) ? to_f32(A[m * Kdim + k0 + tx]) : 0.0f;
+\end{lstlisting}
+
+The 32 threads in one warp fetch consecutive A entries. Eight warps
+fill $8\cdot32=256$ shared A entries. Neighbors fetching neighbors is
+what makes this access pattern coalescing-friendly.
+
+\textbf{W loading:} there are $32\cdot32=1024$ useful weight entries
+but only 256 workers. Each worker therefore loads four entries in a
+full tile. Source: tiled file, lines 86--92. The intervening commented
+64-wide experiment is omitted.
+During each loading round, neighboring lanes fetch consecutive values
+of one W row, even though their later computation jobs use different
+W rows. Loading is organized for contiguous global access.
+\begin{lstlisting}[firstnumber=86,label={lst:load-w},
+  caption={Distribute the weight loads and wait for the team.}]
+        for (int j = tid; j < kTileN * kTileK; j += kTileM * kTileN) {
+            const int wn = j / kTileK;
+            const int wk = j % kTileK;
+            tileW[wn][wk] = (col0 + wn < N && k0 + wk < Kdim)
+                               ? to_f32(W[(col0 + wn) * Kdim + k0 + wk]) : 0.0f;
+        }
+        __syncthreads();
+\end{lstlisting}
+
+For our worker \code{(tx=5,ty=3)}, \code{tid=101}:
+\begin{center}
+\begin{tabular}{rrrr}
+\toprule
+\code{j} & \code{wn=j/32} & \code{wk} ($j\bmod32$) & Shared destination\\
+\midrule
+101 & 3 & 5 & \code{tileW[3][5]}\\
+357 & 11 & 5 & \code{tileW[11][5]}\\
+613 & 19 & 5 & \code{tileW[19][5]}\\
+869 & 27 & 5 & \code{tileW[27][5]}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{caution}[Loading responsibility is not output ownership]
+This thread computes channel 5, but it helps load weight rows 3, 11,
+19 and 27. Other threads load row 5 for it. Shared memory makes those
+values available to the entire block after the barrier.
+\end{caution}
+
+At reduction offset 17, our thread needs \code{tileA[3][17]} and
+\code{tileW[5][17]}. The former was loaded by \code{(tx=17,ty=3)};
+the latter by \code{(tx=17,ty=5)}. It depends on both teammates.
+
+\page{Compute with a chunk, then move to the next}
+\lead{The total stays with the thread while the ingredient trays are replaced.}
+
+Source: tiled file, lines 94--101.
+\begin{lstlisting}[firstnumber=94,label={lst:compute},
+  caption={Use the shared operands, then protect their replacement.}]
+        // A is broadcast within a warp; padded W supplies one value per lane.
+        #pragma unroll
+        for (int kk = 0; kk < kTileK; ++kk)
+            acc += tileA[ty][kk] * tileW[tx][kk];
+
+        // All threads must finish reading before the next tile overwrites SMEM.
+        __syncthreads();
+    }
+\end{lstlisting}
+
+\code{k0} is the start of the current chunk in the original dot product.
+\code{kk} is an offset \emph{inside} that chunk. The original reduction
+coordinate is \code{k0+kk}. In the real code, \code{kk} runs 0--31,
+while \code{k0} advances 0, 32, 64, and so on.
+
+\subsection*{A two-chunk example small enough to calculate by hand}
+Use the A and W from page 2. \textbf{For this example only}, shrink the
+tile sizes to $2\times2$ outputs and two reduction values per phase.
+Bias is zero, with no residual or ReLU.
+
+\begin{tabularx}{\textwidth}{@{}YY@{}}
+\toprule
+\textbf{Phase 1: \code{k0=0}} & \textbf{Phase 2: \code{k0=2}}\\
+\midrule
+A rows: $(1,2)$ and $(5,6)$ &
+A rows: $(3,4)$ and $(7,8)$\\
+W rows: $(2,0)$ and $(0,1)$ &
+W rows: $(1,-1)$ and $(2,1)$\\
+Products added to the four outputs:
+$\begin{bmatrix}2&2\\10&6\end{bmatrix}$ &
+Products added to the same four outputs:
+$\begin{bmatrix}-1&10\\-1&22\end{bmatrix}$\\
+\bottomrule
+\end{tabularx}
+\[
+\underbrace{\begin{bmatrix}2&2\\10&6\end{bmatrix}}_{\text{first chunk}}
++
+\underbrace{\begin{bmatrix}-1&10\\-1&22\end{bmatrix}}_{\text{second chunk}}
+=
+\underbrace{\begin{bmatrix}1&12\\9&28\end{bmatrix}}_{\text{same answer as naive}}.
+\]
+
+Follow just the worker for $Y[0,0]$:
+\begin{center}
+\begin{tabular}{rrrrl}
+\toprule
+\code{k0} & \code{kk} & Original index & Multiply & Running \code{acc}\\
+\midrule
+0 & 0 & 0 & $1\cdot2$ & $0+2=2$\\
+0 & 1 & 1 & $2\cdot0$ & $2+0=2$\\
+2 & 0 & 2 & $3\cdot1$ & $2+3=5$\\
+2 & 1 & 3 & $4\cdot(-1)$ & $5-4=1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{caution}[Teaching dimensions versus the real code]
+The actual source uses a reduction tile width of 32, not 2. It would
+handle a four-value dot product in one phase, zero-filling the other 28
+entries. The miniature example only makes the multi-phase mechanism
+easy to see.
+\end{caution}
+
+\page{Why both barriers and the zero-fill matter}
+\lead{Do not start eating before the team finishes cooking; do not clear
+the table while someone is still eating.}
+
+\begin{tabularx}{\textwidth}{@{}lYY@{}}
+\toprule
+Barrier & What it protects & What can go wrong without it?\\
+\midrule
+Line 92: after loading &
+Every thread's A/W loads must finish before the block consumes the tiles. &
+A fast thread reads a slot that another warp has not filled yet.\\
+Line 100: after computing &
+Every thread must finish consuming the current tiles before the next phase overwrites them. &
+A fast warp replaces ingredients that a slower warp is still using.\\
+\bottomrule
+\end{tabularx}
+
+These are block-wide barriers. They are necessary because the tile is
+shared across warps, not just between neighboring threads in one warp.
+They do not copy the running totals into SMEM.
+
+\subsection*{What happens when the dimensions are not multiples of a tile?}
+Consider $M=9$, $N=33$, $K_d=35$ with the \emph{actual}
+$8\times32\times32$ tiling:
+\begin{itemize}
+\item Two blocks are needed along output rows and two along channels:
+$\lceil9/8\rceil\cdot\lceil33/32\rceil=4$ blocks.
+\item The reduction has two phases: \code{k0=0} and \code{k0=32}.
+In phase 2, only local offsets 0, 1 and 2 are real values.
+Offsets 3--31 are filled with zero.
+\item The corner block starts at \code{row0=8,col0=32}.
+Only its thread \code{(tx=0,ty=0)} owns a valid output:
+$Y[8,32]$.
+\end{itemize}
+
+\begin{idea}[An invalid output thread can still be an essential loader]
+In that corner block, \code{(tx=1,ty=0)} owns invalid channel 33.
+Nevertheless, in phase 1 it loads \code{tileA[0][1]} and
+\code{tileW[0][1]}. The valid thread needs both for its second product.
+Returning early just because its own output is invalid would remove
+useful loading work and skip the block's barriers.
+\end{idea}
+
+Therefore the kernel does \textbf{not} copy the naive thread's early
+return into the tiled computation. Instead it:
+\begin{enumerate}
+\item Masks each global operand load and writes zero for an invalid value.
+\item Keeps all threads participating in the load/compute barriers.
+\item Masks the \emph{final store}, so only valid outputs are written.
+\end{enumerate}
+
+Zero padding preserves the sum because a padded product contributes
+zero. The earlier im2col kernel also handles convolution's spatial
+padding; this tile-boundary padding is a separate concern.
+
+\page{Why does the weight tile have 33 columns?}
+\lead{One unused slot changes how the useful data lines up with memory banks.}
+
+The declaration is \code{tileW[32][33]}, even though each phase uses
+only 32 reduction values. The last slot in each row is padding:
+it is not a 33rd weight, is not multiplied, and does not change $K_d$.
+
+For the FP32 shared arrays here, think of shared memory as 32 service
+counters, or banks. Consecutive four-byte words rotate across those
+banks. If different addresses needed by a warp land at the same bank,
+access can require extra service rounds. This is a bank conflict.
+
+During multiplication, a warp holds \code{ty} and \code{kk} fixed,
+while \code{tx} spans 0--31:
+\[
+\text{lane }tx \text{ reads }\code{tileW[tx][kk]}.
+\]
+That is a column-wise read across the stored W rows.
+
+\begin{center}
+\begin{tabular}{r|rr|rr}
+\toprule
+& \multicolumn{2}{c|}{Without padding: stride 32}
+& \multicolumn{2}{c}{With padding: stride 33}\\
+W row & Word offset at $kk=0$ & Bank & Word offset at $kk=0$ & Bank\\
+\midrule
+0 & 0 & 0 & 0 & 0\\
+1 & 32 & 0 & 33 & 1\\
+2 & 64 & 0 & 66 & 2\\
+$\vdots$ & $\vdots$ & $\vdots$ & $\vdots$ & $\vdots$\\
+31 & 992 & 0 & 1023 & 31\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Without padding, the bank index is $(32tx+kk)\bmod32=kk$:
+different rows pile onto the same bank. With padding, it is
+$(33tx+kk)\bmod32=(tx+kk)\bmod32$: the lanes spread across the banks.
+
+\begin{caution}[Why A does not need the same padding]
+All lanes in this warp read the \emph{same address},
+\code{tileA[ty][kk]}. That value can be broadcast. It is different
+from the W case, where lanes want different addresses that would map
+to the same bank.
+\end{caution}
+
+\subsection*{The shared-memory budget per block}
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Array & Floats & Bytes\\
+\midrule
+\code{tileA[8][32]} & 256 & 1024\\
+\code{tileW[32][33]} & 1056 & 4224\\
+\textbf{Total} & \textbf{1312} & \textbf{5248}\\
+\bottomrule
+\end{tabular}
+\end{center}
+The extra W padding costs only $32\cdot4=128$ bytes per block.
+The source allocates these shared arrays as \code{float}; this guide's
+measurements also use FP32.
+Only resident blocks occupy SMEM at once; the GPU reuses that capacity
+as blocks finish.
+
+\page{How much work is reused?}
+\lead{The useful arithmetic stays the same; explicit global operand loads drop.}
+
+Compare one full $8\times32$ output region over one full 32-value
+reduction chunk. This is the same logical output work, not necessarily
+the same block geometry in the naive launch.
+
+\begin{tabularx}{\textwidth}{@{}Yrr@{}}
+\toprule
+Source-level operation count & Naive & Tiled\\
+\midrule
+Output values being updated & 256 & 256\\
+Multiply-add contributions & $256\cdot32=8192$ & $256\cdot32=8192$\\
+A global operand loads & $256\cdot32=8192$ & $8\cdot32=256$\\
+W global operand loads & $256\cdot32=8192$ & $32\cdot32=1024$\\
+\textbf{Total global operand loads} & \textbf{16384} & \textbf{1280}\\
+\bottomrule
+\end{tabularx}
+
+\begin{idea}[Where the reuse comes from]
+\textbf{One staged A value serves 32 output channels.}
+The same patch value is multiplied by one coefficient from each of
+32 filters.
+
+\textbf{One staged W value serves eight output positions.}
+The same filter coefficient is multiplied by one patch value from
+each of eight rows.
+\end{idea}
+
+For this full-tile comparison, $16384/1280=12.8$: there are 12.8 times
+fewer \emph{source-level global operand-load expressions}. The multiply
+loop still reads operands repeatedly, but now through shared memory.
+The initial bias, optional residual, final output, edge tiles, compiler
+transformations and cache behavior are outside that count.
+
+\begin{caution}[This is not a promise of 12.8 times less DRAM traffic]
+An instruction using a global pointer can hit a cache. Hardware can
+also combine or otherwise transform memory operations. The calculation
+above explains reuse; it is not a measured memory-transaction count
+or a guaranteed whole-engine speedup.
+\end{caution}
+
+\subsection*{A real project snapshot, kept separate from the toy examples}
+The saved Nsight comparison uses Tesla T4, FP32, dev, batch 32,
+one iteration, no warm-up, and the same representative
+\code{l1b0_conv1} operation:
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Instrumented duration & Naive & Epoch 1\\
+\midrule
+GEMM & 119.156 ms & 7.551 ms\\
+Original lowering & 2.6867 ms & 2.6625 ms\\
+\bottomrule
+\end{tabular}
+\end{center}
+GEMM is about $15.78\times$ faster in those captures; lowering is nearly
+unchanged, as expected. This is a single-operation profiler comparison,
+not an images/s claim or a new GPU run.
+The measured GEMM DRAM-byte counts are nearly unchanged, reinforcing
+the distinction between request efficiency and off-chip byte reduction.
+Evidence: \path{Final_Report/T1_Nsight_Comparison.json}.
+
+\page{Finish the answer, then write it to global memory}
+\lead{Shared memory is the ingredient tray, not the final answer sheet.}
+
+Once every reduction phase has contributed, the final output code runs.
+Source: tiled file, lines 104--109.
+\begin{lstlisting}[firstnumber=104,label={lst:output},
+  caption={Only the completed valid output is stored.}]
+    if (m < M && n < N) {
+        const long long i = m * N + n;
+        if (epi == Epi::AddRelu) acc += to_f32(skip[i]);
+        if (epi != Epi::None) acc = fmaxf(acc, 0.0f);
+        out[i] = from_f32<T>(acc);
+    }
+\end{lstlisting}
+
+\begin{enumerate}
+\item The bias was already placed in \code{acc} at line 74.
+It is not added again here.
+\item Add the residual only for \code{Epi::AddRelu}.
+\item Apply ReLU when the epilogue is not \code{Epi::None}.
+\item Write the result to global memory only if both output indices are valid.
+\end{enumerate}
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Where? & What lives there during GEMM?\\
+\midrule
+Global memory & The complete lowered A, stored W, bias, optional skip,
+and output tensor.\\
+Block's shared memory & One replaceable A/W chunk reused by that block.\\
+Thread-private accumulator & One running output total, normally in a register.
+Exact placement depends on compiler resource allocation.\\
+\bottomrule
+\end{tabularx}
+
+\subsection*{Tie the launch back to an actual convolution}
+For batch 32, output size $56\times56$, 64 filters, and a
+$3\times3$ filter with 64 input channels:
+\[
+M=32\cdot56\cdot56=100352,\quad N=64,\quad K_d=3\cdot3\cdot64=576.
+\]
+The launcher creates $(32,8)$ threads per block, two channel tiles,
+12544 output-row tiles, and $576/32=18$ reduction phases per block.
+That is 25088 blocks, each with a private shared-memory tile allocation;
+blocks do not share these arrays with one another.
+
+\subsection*{Quick source map}
+{\small
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Source and lines & What to inspect\\
+\midrule
+\path{conv_im2col.cu}: 5--20 & Original elementwise lowering.\\
+\path{conv_im2col.cu}: 25--35 & Naive one-output dot product.\\
+\path{conv_im2col_t1.cu}: 50--78 & Tile dimensions, output mapping, A load.\\
+\path{conv_im2col_t1.cu}: 86--100 & W loads, barriers, shared-memory multiply loop.\\
+\path{conv_im2col_t1.cu}: 104--108 & Final epilogue and output store.\\
+\path{conv_im2col_t1.cu}: 133--139 & Epoch-one lowering call and tiled GEMM launch.\\
+\bottomrule
+\end{tabularx}
+}
+Both files are under \path{T1/src/kernels/}. Select
+\code{--conv im2col-tiled} to retain elementwise lowering; the later
+\code{--conv im2col} path can select warp-per-patch lowering.
+CPU emulation uses direct convolution instead, so it does not exercise
+this GPU shared-memory implementation.
+
+\textbf{Remember:} same dot products, shared ingredients, private totals,
+final global stores.
+\end{document}

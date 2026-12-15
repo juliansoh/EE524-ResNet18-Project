@@ -92,6 +92,14 @@ within the first 25 launches. Epoch five verifies zero shared load/store
 conflicts across all 33 captured Tensor convolutions, not 40 convolutions.
 Epoch four is not conflict-free.
 
+Section 2.4 also references a separate, single-column appendix containing
+five supplied Speed of Light screenshots: T1 explicit GEMM, T2 implicit GEMM,
+T3 register tiling, and T4 epochs one and four. Each image is labeled, with a
+yellow LaTeX outline around the Duration row; the original PNGs are unchanged.
+Their displayed durations are 7.57, 5.58, 3.75, 13.27, and 1.04 ms, respectively.
+These screenshot readouts remain separate from the matched extracted tables:
+the crops omit full capture metadata, and the T1 GEMM view excludes lowering.
+
 The separate RTX 2080 metrics remain attributed to the design specification.
 No GPU runs were performed locally while preparing the report.
 

@@ -1328,6 +1328,29 @@ the remaining counters describe its GEMM launch only.
 All values were extracted offline from the saved reports, not copied
 from a screenshot or inferred from source.
 
+\textbf{Supplied cross-tier duration views.}
+Appendix~\ref{app:sol-duration} collects the supplied Speed of Light
+screenshots at full page width, with yellow boxes around their
+\emph{Duration [ms]} rows. The displayed launch durations are
+7.57 ms for T1 explicit im2col's GEMM
+(Fig.~\ref{fig:sol-tier1-duration}),
+5.58 ms for T2 implicit GEMM
+(Fig.~\ref{fig:sol-tier2-duration}), and
+3.75 ms for T3 register-tiled implicit GEMM
+(Fig.~\ref{fig:sol-tier3-duration}).
+The initial T4 direct-gather Tensor version takes 13.27 ms
+(Fig.~\ref{fig:sol-tier4-epoch1-duration}); the staged and tuned
+epoch-four version reduces this to 1.04 ms
+(Fig.~\ref{fig:sol-tier4-epoch4-duration}).
+Thus, the screenshot progression is not monotonic: introducing Tensor
+instructions initially increases duration before operand staging and
+reuse improve it. These are separately supplied screenshot readouts,
+not replacements for the matched extracted values in
+Table~\ref{tab:t4-ncu}. The crops omit complete launch/capture metadata;
+they do not establish matched end-to-end speedups.
+In particular, T1's shown GEMM duration excludes its separate lowering
+launch, whereas the implicit convolution launches include gathering.
+
 \begin{table*}[t]
 \caption{Extracted representative \code{l1b0\_conv1} metrics against the batch-matched T0 naive explicit baseline: Tesla T4, dev, batch 32, one iteration, no warm-up~\cite{t1ncu,t4ncu}. T0 is FP32; epochs 1--5 use FP16 operands/FP32 accumulation. T0 phase time sums lowering and GEMM; its other metrics describe GEMM only. Tensor phase time is its single convolution launch. Useful work is $2MNK_d$ and excludes epilogue arithmetic. Pipeline percentages are not roofline attainment.}
 \label{tab:t4-ncu}
@@ -2006,8 +2029,10 @@ supply missing source identities.
 \evidencebox{Additional NCU evidence to insert: T0--T3}{%
 T0 and T1 epoch-one Speed of Light/roofline screenshots appear in
 Figs.~\ref{fig:t1-sol-naive}--\ref{fig:t1-sol-epoch1}.
-Export the remaining matched representative launches. Show Speed of Light,
-Memory Workload Analysis, Scheduler/Warp State Statistics, Launch
+Additional supplied T1--T3 Speed of Light views appear in
+Figs.~\ref{fig:sol-tier1-duration}--\ref{fig:sol-tier3-duration}.
+Export the remaining matched representative evidence: Memory Workload
+Analysis, Scheduler/Warp State Statistics, Launch
 Statistics, and Occupancy. Label hardware, shape, precision, batch,
 source revision, and capture filename.}
 \caption{Placeholder for additional baseline/T1/T2/T3 profiling figures.
@@ -2018,8 +2043,11 @@ The documented baseline values are already shown in Table~\ref{tab:baseline-ncu}
 \begin{figure}[t]
 \centering
 \evidencebox{NCU evidence to insert: final T4}{%
+Supplied epoch-one and epoch-four Speed of Light views appear in
+Figs.~\ref{fig:sol-tier4-epoch1-duration}
+and~\ref{fig:sol-tier4-epoch4-duration}.
 Insert original NCU screenshots or plots for the representative
-launches already extracted in Sec.~\ref{sec:t4-performance}.
+final epoch-five launches already extracted in Sec.~\ref{sec:t4-performance}.
 Label exact Tensor activity denominators and shared load/store counts.
 The epoch-5 artifact verifies 33 conflict-free Tensor convolutions,
 not 40; do not relabel the nonzero epoch-4 results.}
@@ -2259,6 +2287,99 @@ Repeat with \code{--precision fp32} and the intended mode for FP32.
 For NCU, export the matching report's raw and summary tables on a host
 with a compatible version; decompress \code{.ncu-repz} first if required.
 Record exact collection filters and metric names before aggregating.
+
+\onecolumn
+\section{Supplied Cross-Tier Speed of Light Views}
+\label{app:sol-duration}
+The five supplied views are shown at full page width rather than in
+the report's two-column body. Yellow outlines identify each displayed
+\emph{Duration [ms]} row; the original PNGs are preserved beneath the
+LaTeX annotations. Labels follow the supplied tier identities.
+These cropped views do not show complete kernel/capture metadata.
+Section~\ref{sec:t4-performance} discusses the duration progression
+and its comparison limits.
+
+\begingroup
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\begin{figure}[!ht]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(2692,326)
+    \put(0,0){\includegraphics[width=2692pt]{figures/tier1-explicit-sol-duration.png}}
+    \color{yellow}\linethickness{4pt}
+    \put(1348,150){\framebox(1341,32){}}
+  \end{picture}%
+}
+\caption{T1: explicit im2col with tiled GEMM. Highlighted duration:
+\textbf{7.57 ms} for the shown GEMM launch; separate lowering is excluded.}
+\label{fig:sol-tier1-duration}
+\end{figure}
+
+\begin{figure}[!ht]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(2698,370)
+    \put(0,0){\includegraphics[width=2698pt]{figures/tier2-implicit-sol-duration.png}}
+    \color{yellow}\linethickness{4pt}
+    \put(1351,210){\framebox(1344,32){}}
+  \end{picture}%
+}
+\caption{T2: implicit GEMM with input-patch gathering inside the
+convolution kernel. Highlighted duration: \textbf{5.58 ms}.}
+\label{fig:sol-tier2-duration}
+\end{figure}
+
+\begin{figure}[!ht]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(2700,310)
+    \put(0,0){\includegraphics[width=2700pt]{figures/tier3-register-sol-duration.png}}
+    \color{yellow}\linethickness{4pt}
+    \put(1352,151){\framebox(1345,33){}}
+  \end{picture}%
+}
+\caption{T3: register-tiled implicit GEMM. Highlighted duration:
+\textbf{3.75 ms}.}
+\label{fig:sol-tier3-duration}
+\end{figure}
+
+\begin{figure}[!ht]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(2684,304)
+    \put(0,0){\includegraphics[width=2684pt]{figures/tier4-epoch1-sol-duration.png}}
+    \color{yellow}\linethickness{4pt}
+    \put(1344,149){\framebox(1337,33){}}
+  \end{picture}%
+}
+\caption{T4 epoch 1: direct-gather Tensor Core convolution.
+Highlighted duration: \textbf{13.27 ms}; the first Tensor version is
+slower than the shown T3 launch.}
+\label{fig:sol-tier4-epoch1-duration}
+\end{figure}
+
+\begin{figure}[!ht]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(2658,340)
+    \put(0,0){\includegraphics[width=2658pt]{figures/tier4-epoch4-sol-duration.png}}
+    \color{yellow}\linethickness{4pt}
+    \put(1331,164){\framebox(1324,36){}}
+  \end{picture}%
+}
+\caption{T4 epoch 4: shared-memory-staged and tuned Tensor Core
+convolution. Highlighted duration: \textbf{1.04 ms}, down from the
+shown epoch-one duration of 13.27 ms.}
+\label{fig:sol-tier4-epoch4-duration}
+\end{figure}
+\clearpage
+\endgroup
+\twocolumn
 
 \begin{thebibliography}{99}
 \bibitem{proposal}

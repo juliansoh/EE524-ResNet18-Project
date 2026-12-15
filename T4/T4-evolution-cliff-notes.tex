@@ -1,0 +1,427 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.7in,headheight=15pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath}
+\usepackage{array,booktabs,tabularx}
+\usepackage{xcolor,tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[most]{tcolorbox}
+\usepackage{enumitem,fancyhdr,hyperref}
+\definecolor{navy}{HTML}{15334E}
+\definecolor{teal}{HTML}{087F8C}
+\definecolor{pale}{HTML}{EAF6F6}
+\definecolor{orange}{HTML}{B85C13}
+\definecolor{cream}{HTML}{FFF4E8}
+\definecolor{muted}{HTML}{536675}
+\definecolor{blue}{HTML}{1864AB}
+\definecolor{lightblue}{HTML}{DCECF8}
+\definecolor{green}{HTML}{2F9E44}
+\definecolor{lightgreen}{HTML}{E4F4E7}
+\hypersetup{colorlinks=true,urlcolor=teal,linkcolor=teal,
+  pdftitle={T4 Evolution: Illustrated Cliff Notes},
+  pdfsubject={A plain-language, source-grounded guide to five Tensor Core optimization epochs}}
+\DisableLigatures{encoding=T1,family=lmtt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{navy}\textbf{T4 evolution: cliff notes}}
+\fancyhead[R]{\small\color{muted}Faster math needs better organization}
+\fancyfoot[L]{\footnotesize\color{muted}Standalone learning guide | December 14, 2026}
+\fancyfoot[R]{\small\thepage}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist[itemize]{leftmargin=1.4em,itemsep=3pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\path{#1}}
+\newcommand{\lead}[1]{{\large\bfseries\color{teal}#1\par}}
+\newcommand{\epoch}[3]{\clearpage
+  {\LARGE\bfseries\color{navy}#1\par}
+  {\large\color{muted}#2\par}\vspace{3pt}\lead{#3}}
+\newcommand{\captionnote}[1]{{\small\color{muted}#1\par}}
+\newcommand{\source}[1]{\vfill{\footnotesize\color{muted}\raggedright
+  \textbf{Code / evidence:} #1\par}}
+\newtcolorbox{idea}[1]{colback=pale,colframe=teal,
+  title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+  left=8pt,right=8pt,top=5pt,bottom=5pt}
+\newtcolorbox{caution}[1]{colback=cream,colframe=orange,
+  title={#1},fonttitle=\bfseries,boxrule=0.6pt,arc=2mm,
+  left=8pt,right=8pt,top=5pt,bottom=5pt}
+\tikzset{
+  box/.style={draw=blue,fill=lightblue,rounded corners=3pt,
+    minimum height=1.05cm,align=center,text=black,font=\small,inner sep=6pt},
+  work/.style={box,draw=teal,fill=pale},
+  math/.style={box,draw=green,fill=lightgreen},
+  warning/.style={box,draw=orange,fill=cream},
+  flow/.style={-{Stealth[length=2.5mm]},thick,draw=muted},
+  label/.style={text=black,font=\small,align=center}
+}
+
+\begin{document}
+{\Huge\bfseries\color{navy}T4 evolution\par}
+{\LARGE Illustrated cliff notes\par}
+{\color{muted}Five epochs, one lesson: the calculator is only part of the job.\par}
+
+\lead{T3 was an efficient kitchen. T4 first installed a faster appliance,
+then learned how to keep it busy.}
+
+\begin{center}
+\begin{tikzpicture}[x=0.0076cm,y=0.61cm]
+  \draw[gray!40] (0,-0.5)--(0,5.6);
+  \foreach \x in {0,500,1000,1500}{
+    \draw[gray!25] (\x,-0.5)--(\x,5.45);
+    \node[font=\small,anchor=north,text=black] at (\x,-0.55) {\x};
+  }
+  \foreach \y/\value/\name in {
+    5/461.5/T3 reference,
+    4/121.7/T4 epoch 1,
+    3/369.7/T4 epoch 2,
+    2/623.6/T4 epoch 3,
+    1/1410.1/T4 epoch 4,
+    0/1391.2/T4 epoch 5*}{
+    \ifnum\y=5
+      \fill[muted!55] (0,\y-0.18) rectangle (\value,\y+0.18);
+    \else
+      \fill[teal!75] (0,\y-0.18) rectangle (\value,\y+0.18);
+    \fi
+    \node[font=\small,anchor=east,text=black] at (-25,\y) {\name};
+    \node[font=\small,anchor=west,text=black] at (\value+15,\y) {\value};
+  }
+  \node[font=\small,text=black] at (750,-1.85) {Images/s -- higher is faster};
+\end{tikzpicture}
+\end{center}
+
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+\textbf{Epoch} & \textbf{Remember it this way}\\
+\midrule
+1 & Fast calculator; expensive ingredient fetching.\\
+2 & Put ingredients on a shared workbench.\\
+3 & Make more answers from each delivery; reduce bookkeeping.\\
+4 & Reorganize the workbench to reduce queues.\\
+5 & Fix the remaining queues without throwing away useful caching.\\
+\bottomrule
+\end{tabularx}
+
+\begin{caution}{Read the bars fairly}
+These are saved \textbf{end-to-end run snapshots}, not isolated experiments.
+All use Tesla T4, 500 dev images, batch 32, and one warm-up.
+T3 uses FP32; T4 uses FP16 operands with FP32 MMA accumulation.
+T3 and epochs 1--4 use three timed passes; the starred epoch-5 result
+uses five. A small epoch-4/5 difference does not establish a regression.
+\end{caution}
+
+\captionnote{All pictures in this guide are original explanatory diagrams,
+not Nsight screenshots. Small toy examples are not measured GPU workloads.
+T4 here means Tier 4, not a different GPU.
+``Epoch'' means an optimization checkpoint, not a training epoch.}
+
+\begin{idea}{Tiny dictionary}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\textbf{Warp} & A team of 32 CUDA threads, or GPU workers.\\
+\textbf{Block} & One or more warps sharing a local workbench.\\
+\textbf{Tile} & A rectangle of output answers, not the filter size.\\
+\textbf{MMA} & Multiply small matrices and add into running totals.\\
+\end{tabularx}
+\end{idea}
+\source{T3 run transcript; T4 epoch 1--4 run transcripts; T4 README
+and optimization notes for the five-pass final snapshot.
+Page 6 identifies the separate three-pass epoch-5 run.}
+
+\epoch{Epoch 1: the fast calculator waits}{121.7 images/s}
+{Tensor instructions arrived before an efficient feeding system.}
+
+A Tensor Core performs a small matrix multiply very quickly.
+But the kernel still has to find the image values, check the image edges,
+arrange the numbers, and deliver them.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[box,text width=3.0cm] (input) at (0,0)
+    {Global memory\\image + weights\\``supply room''};
+  \node[warning,text width=4.2cm] (prep) at (5.5,0)
+    {Decode coordinates\\check padding\\gather and pack operands};
+  \node[math,text width=3.0cm] (mma) at (11,0)
+    {Tensor Core MMA\\one $16\times8$\\output tile / warp};
+  \draw[flow] (input)--(prep);
+  \draw[flow] (prep)--(mma);
+  \draw[flow] (mma.south)--++(0,-0.8)-|
+    node[pos=0.25,below,label]{Repeat for the next eight input/weight pairs per answer}
+    (prep.south);
+  \node[label,below=1.9cm of prep,text width=13cm]
+    {No shared-memory operand staging in this version.\\
+     Four warps per block; each warp handles its own small output tile.};
+\end{tikzpicture}
+\end{center}
+
+\begin{tabularx}{\textwidth}{@{}YY@{}}
+\toprule
+\textbf{T3 already had} & \textbf{T4 epoch 1 started with}\\
+\midrule
+Cooperative shared-memory loading; reuse of a weight across several
+pixels; predecoded output positions. &
+Direct operand gathering for each small MMA tile; repeated indexing,
+checks, and packing inside the reduction loop.\\
+\bottomrule
+\end{tabularx}
+
+\begin{idea}{Real layer example: the same patch serves eight filter groups}
+For \code{l1b0_conv1}, there are 64 output filters.
+One epoch-one warp covers only eight filters, so the 64 filters span
+\textbf{eight output-channel tiles}. Each of those tiles explicitly gathers
+the corresponding input patch values again.
+
+A patch contains $3\times3\times64=576$ values.
+Each $16\times8$ output tile needs $576/8=\textbf{72 MMA reduction updates}$.
+The gathering work repeats alongside those updates.
+\end{idea}
+
+\textbf{Why the speed dropped:} T3's ordinary arithmetic was supported by
+better reuse. Epoch one's faster arithmetic did not compensate for its
+operand-preparation cost.
+
+\captionnote{Repeated explicit loads are not necessarily repeated DRAM
+transactions: caches can supply some requests. This is not evidence that
+DRAM bandwidth was saturated.}
+\source{T3: \code{../T3/src/kernels/conv_igemm.cu}, opening design comments
+and K4 loop. T4: \code{src/kernels/tensor.cu}, lines 16--37
+(\code{load_patch_value}) and 43--106 (original Tensor kernel).}
+
+\epoch{Epoch 2: share the ingredients}{369.7 images/s}
+{Load cooperatively, then reuse the delivery.}
+
+Epoch two added a shared-memory workbench. Threads in a block gathered
+input-patch values and weights together, then reused those values for
+multiple MMA calculations.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[box,text width=3.0cm] (global) at (0,0)
+    {Global memory\\input + weights};
+  \node[work,text width=4.0cm] (shared) at (5.2,0)
+    {Shared-memory workbench\\stage a chunk together};
+  \node[math,text width=3.4cm] (warp1) at (10.7,1.05)
+    {Warp's MMA tiles\\reuse staged values};
+  \node[math,text width=3.4cm] (warp2) at (10.7,-1.05)
+    {Another warp's tiles\\reuse staged values};
+  \draw[flow] (global)--node[above,label]{gather}(shared);
+  \draw[flow] (shared.east)--(warp1.west);
+  \draw[flow] (shared.east)--(warp2.west);
+  \node[label,text width=12.8cm] at (5.3,-2.25)
+    {Shared memory belongs to a block: other blocks do not share this workbench.};
+\end{tikzpicture}
+\end{center}
+
+\begin{idea}{Toy example: four pixels, eight filters}
+Imagine a tile producing $4\times8=\textbf{32 answers}$.
+For one position within the dot product:
+\begin{itemize}
+  \item Each pixel's input value helps all \textbf{eight filters}.
+  \item Each filter's weight helps all \textbf{four pixels}.
+\end{itemize}
+The team can stage those values and use them repeatedly, instead of
+explicitly fetching a fresh pair for every answer.
+This illustrates reuse, not an eightfold DRAM or speedup claim.
+\end{idea}
+
+\textbf{Why it improved:} more calculations were performed per delivery.
+The recorded throughput was about three times epoch one's snapshot.
+
+\textbf{Why it still trailed T3:} staging itself costs instructions and
+block-wide synchronization. The work tiles still needed more reuse to
+spread that overhead across enough useful calculations.
+
+\begin{caution}{This did not newly eliminate global im2col}
+Epoch one already gathered patches implicitly. Epoch two's change was
+\textbf{cooperative staging and reuse}, not removing a pre-existing global
+patch matrix. Shared staging uses chunks of 32 reduction values;
+the hardware MMA instruction still advances eight at a time.
+\end{caution}
+\source{Staged kernel: \code{src/kernels/tensor.cu}, line 133 onward;
+\code{BK = 32}, cooperative staging, and barriers.
+The current file includes later refinements: it is not a frozen copy of
+the epoch-two implementation.}
+
+\epoch{Epoch 3: more answers per delivery}{623.6 images/s}
+{Grow useful output work and make finding the inputs cheaper.}
+
+The next tuning phase expanded output-tile work to reuse staged values
+across more MMA operations. It also exposed expensive address calculations
+and serious shared-memory conflicts.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[label] at (1.7,2.85) {Small output assignment};
+  \draw[draw=blue,fill=lightblue,thick] (0,0.5) rectangle (3.4,1.65);
+  \node[label] at (1.7,1.07) {one $16\times8$ tile};
+  \draw[flow] (4.1,1.07)--(5.5,1.07);
+  \node[label] at (9,2.85) {Larger assignment: reuse across tiles};
+  \foreach \x in {6,9.1}
+    \foreach \y in {0,1.15}{
+      \draw[draw=teal,fill=pale,thick] (\x,\y) rectangle ++(3.0,1.05);
+      \node[label] at (\x+1.5,\y+0.525) {$16\times8$ MMA tile};
+    }
+  \node[label,text width=13cm] at (6,-0.8)
+    {Illustration only: four little MMA tiles can form a larger output assignment.\\
+     This picture is not the measured epoch-three launch geometry.};
+\end{tikzpicture}
+\end{center}
+
+\begin{idea}{Real shape example: stop rediscovering your place}
+For a $3\times3$ filter with 64 input channels and a staging chunk of 32:
+\[
+\underbrace{c_0\ldots c_{31}}_{\text{first chunk}}
+\;\longrightarrow\;
+\underbrace{c_{32}\ldots c_{63}}_{\text{second chunk}}
+\;\longrightarrow\;
+\text{next filter position}.
+\]
+There are nine filter positions, so $9\times2=\textbf{18 staging chunks}$.
+The later aligned $3\times3$ fast path advances counters through this
+sequence rather than repeatedly dividing an index to recover its channel,
+filter row, and filter column.
+\end{idea}
+
+\textbf{Why T4 now overtook T3:} the faster multiplier was supported by
+enough reuse and better-organized preparation to outweigh those costs.
+This is the engineering explanation, not a measured percentage breakdown
+of each optimization's contribution.
+
+\textbf{What profiling exposed next:} the original row-major shared layout
+had roughly \textbf{10.8 million shared-load bank conflicts} in the recorded
+epoch-three profile. Adding one FP16 padding element did not solve the
+access pattern. The workbench needed reorganizing, not just enlarging.
+
+\captionnote{These are milestones within the epoch-three tuning phase.
+The retained source contains later experiments too; exact historical source
+revisions are not frozen by the capture files. Larger tiles can also consume
+more registers and shared memory, so ``bigger'' does not always mean faster.}
+\source{T4 optimization history, Section 4.3; epoch-three run transcript.
+Source: \code{src/kernels/tensor.cu}, retained layout comments at
+lines 144--150 and fast-path indexing at line 200 onward.}
+
+\epoch{Epoch 4: reorganize the workbench}{1410.1 images/s}
+{Fast access depends on where the numbers are placed.}
+
+Shared memory has 32 banks, rather like service counters. Different
+addresses landing in the same bank can require extra service rounds.
+Plenty of data can be nearby while the workers still queue for it.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[label,anchor=west] at (0,2.4) {Conceptual row-major order};
+  \node[label,anchor=west] at (0,-1.2) {Conceptual eight-value-fragment order};
+  \foreach \x/\txt/\col in {
+    0/row 0: first 8/lightblue,
+    3.4/row 0: next 8/lightblue,
+    6.8/row 1: first 8/pale,
+    10.2/row 1: next 8/pale}{
+    \draw[draw=muted,fill=\col,rounded corners=2pt]
+      (\x,1.35) rectangle ++(3.25,0.8);
+    \node[label] at (\x+1.625,1.75) {\txt};
+  }
+  \foreach \x/\txt/\col in {
+    0/row 0: first 8/lightblue,
+    3.4/row 1: first 8/pale,
+    6.8/row 0: next 8/lightblue,
+    10.2/row 1: next 8/pale}{
+    \draw[draw=muted,fill=\col,rounded corners=2pt]
+      (\x,-0.7) rectangle ++(3.25,0.8);
+    \node[label] at (\x+1.625,-0.3) {\txt};
+  }
+  \draw[flow] (5.025,1.3)--(8.425,0.15);
+  \draw[flow] (8.425,1.3)--(5.025,0.15);
+\end{tikzpicture}
+\end{center}
+\captionnote{Teaching picture: same values, different shared-memory order.
+The actual source indexes K fragments, tile rows, and eight-value groups;
+this is not a physical transpose of the global weight file.}
+
+\begin{idea}{Why a layout can help: a four-bank toy model}
+Let bank number = four-byte word address modulo four.
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Word addresses requested & Banks requested & Result\\
+\midrule
+0, 4, 8, 12 & 0, 0, 0, 0 & Queue at one bank\\
+0, 1, 2, 3 & 0, 1, 2, 3 & Spread across banks\\
+\bottomrule
+\end{tabular}
+\end{center}
+The real GPU has 32 banks. Reading one identical address may broadcast;
+that is different from reading distinct addresses in the same bank.
+\end{idea}
+
+\begin{itemize}
+  \item \textbf{Fragment-major staging} rearranged values to better suit
+    the MMA readers. An intermediate capture reduced the reported load
+    conflict total from about 10.8 million to about 46,196.
+  \item \textbf{Larger, tuned output tiles} increased reuse further;
+    later dispatch uses $128\times128$ or $128\times64$ tiles.
+  \item \textbf{Pair packing} uses \code{__half2}: two FP16 values in one
+    four-byte word. It helped some paths, not all.
+\end{itemize}
+
+\textbf{Still unfinished:} epoch four retained load/store conflicts in some
+kernel variants. Its 1410.1 images/s snapshot is \textbf{not} a zero-conflict
+result. The conflict totals above are not an isolated timing ablation.
+\source{T4 optimization history, Sections 4.3--4.4; epoch-four transcript
+and profile. Source: \code{src/kernels/tensor.cu}, lines 144--161
+(layout history and conditional pair packing).}
+
+\epoch{Epoch 5: fix the last queues}{1391.2 images/s -- five-pass final snapshot}
+{Keep useful caching; stop everyone asking for the same coordinates.}
+
+The final version kept pair packing for aligned $3\times3$ and wider
+$128\times128$ paths, but used scalar FP16 staging for generic
+$128\times64$ cases where pair packing caused conflicts.
+
+\begin{center}
+\begin{tikzpicture}
+  \node[work,text width=6.0cm] (cache) at (6,2.25)
+    {Shared coordinate cache\\row, column, image offset};
+  \foreach \x/\lane in {0/0,4/1,8/2,12/3}
+    \node[box,minimum width=2.5cm] (lane\lane) at (\x,0) {Lane \lane};
+  \draw[flow] (cache.west)--node[above left,label]{one lane reads}(lane0.north);
+  \foreach \lane in {1,2,3}
+    \draw[flow] (lane0.south)--++(0,-0.35-\lane*0.22)-|
+      (lane\lane.south);
+  \node[label,text width=13cm] at (6,-2.6)
+    {Lane 0 shares the coordinate with lanes 1, 2, and 3 using warp shuffles.\\
+     The next four-lane group uses lane 4 as its leader, then lane 8, and so on.};
+\end{tikzpicture}
+\end{center}
+
+\textbf{Worked example:} for one coordinate needed by a four-lane group,
+four explicit shared reads become \textbf{one read plus broadcasts}.
+That is an access-count example, \textbf{not} a fourfold kernel speedup.
+Deleting coordinate caching instead had hurt throughput in a trial.
+
+\begin{idea}{What the final evidence actually supports}
+\begin{itemize}
+  \item \textbf{Zero shared load/store bank conflicts} across all
+    \textbf{33 Tensor convolution launches} in the saved epoch-five capture.
+    It contains 40 total launches, not 40 convolutions.
+  \item The final dev CheckPy gate passed. All 25 saved debug layer outputs
+    matched the previous Tensor implementation byte-for-byte.
+  \item Memcheck reported zero errors; racecheck reported zero hazards.
+\end{itemize}
+These are checks of the tested runs, not proof for every input.
+Strict debug FP16 per-layer reference-tolerance failures remain documented.
+Matching the previous build is not the same as matching the FP32 reference.
+\end{idea}
+
+\captionnote{Why the final bar is slightly lower: 1391.2 uses five timed
+passes, while epoch four uses three; these snapshots do not isolate the
+layout change. A separate epoch-five transcript records \textbf{1407.0
+images/s with three timed passes}. Keep the records distinct.}
+
+\lead{Remember the story: fast math $\rightarrow$ shared ingredients
+$\rightarrow$ more reuse $\rightarrow$ better layout $\rightarrow$ targeted fixes.}
+
+\source{Source: \code{src/kernels/tensor.cu}, lines 153--163 and 213--229.
+Timing: T4 README/optimization notes; \code{T4-output-Transcript-epoch5.txt}.
+Capture coverage: \code{../Final_Report/T4_Nsight_Comparison.json},
+\code{interpretation}. Graph-level T5 fusion/autotuning is separate work;
+these T4 optimizations do not complete it.}
+\end{document}

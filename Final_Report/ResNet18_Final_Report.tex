@@ -450,21 +450,9 @@ $56\times56$ output), it reports a GEMM duration of 108.677 ms,
 values in Sec.~4.3, Tables XIII--XV, of the design-specification PDF;
 they are not Tesla T4 measurements.
 
-To obtain a matched comparison across all three implementations, the
-new naive and epoch-one batch-32 reports in
-\path{T4/ncu-profile_reports/} replace the earlier debug/batch-8
-captures. These and the existing epoch-two report were read locally
-using NVIDIA's Python Report Interface, version 2026.4.0~\cite{t1ncu}.
-All three use a Tesla T4, FP32, and
-\code{--set dev --batch 32 --iters 1 --warmup 0}.
-The new commands explicitly select \code{--conv im2col-naive} and
-\code{--conv im2col-tiled}; epoch two uses \code{--conv im2col}.
-Kernel identities confirm naive versus tiled GEMM and elementwise versus
-channel-warp lowering. The new captures stop after 40 launches, whereas
-epoch two contains 45. Table~\ref{tab:t1-epoch1-ncu} compares corresponding
+Table~\ref{tab:t1-epoch1-ncu} compares corresponding
 launches of the same representative convolution; aggregate comparisons
-below use only the common first 40 launches. No speedup is calculated
-between the RTX 2080 baseline and the Tesla T4.
+below use only the common first 40 launches.
 
 \begin{table}[!ht]
 \caption{Matched NCU metrics for \code{l1b0\_conv1}: Tesla T4,
@@ -670,9 +658,8 @@ measurements, not a ratio of screenshot-rounded times.
 \textbf{Correctness and end-to-end confirmation.}
 The combined checker transcript explicitly distinguishes the three
 paths using \code{--conv im2col-naive}, \code{--conv im2col-tiled},
-and \code{--conv im2col}~\cite{t1runs}. All use the same Tesla T4,
-FP32, 500-image development set, batch 32, one warm-up and three timed
-passes. Table~\ref{tab:t1-checker-comparison} reports their normal engine
+and \code{--conv im2col}~\cite{t1runs}.
+Table~\ref{tab:t1-checker-comparison} reports their normal engine
 timings separately from the NCU-instrumented results.
 
 \begin{table}[!ht]
@@ -709,9 +696,6 @@ launches and one elementwise stem fallback among its 45 launches.
 Only its common 40-launch prefix is used for the aggregate comparisons
 above; its extra final convolution and three terminal kernels are not
 included in those totals.
-The extracted counters, units, capture identities, source-file hashes,
-and calculation formulas are retained in
-\path{Final_Report/T1_Nsight_Comparison.json}.
 
 
 \subsection{Tier 2: Implicit GEMM}
@@ -1018,7 +1002,7 @@ runs report overall PASS; these are not per-kernel NCU timings.}
 Recorded implementation & Median (ms) & Images/s\\
 \midrule
 T2 epoch 2 / \code{igemm} & 1837.27 & 272.1\\
-Historical T3 K4 / \code{igemm} & 1083.32 & 461.5\\
+T3 Implicit im2col & 1083.32 & 461.5\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1104,7 +1088,8 @@ Round and store the FP16 output tensor
 \label{sec:t4-code-review}
 The detailed comparison focuses on the transition from epoch 1 to
 epochs 4 and 5, rather than a separate description of every intermediate
-epoch. Epoch 4 demonstrates a substantial speedup over the earlier
+epoch. Each T4 epoch will nevertheless be described.
+Epoch 4 demonstrates a substantial speedup over the earlier
 tiers, making the initial direct-gather implementation and the later
 staged designs the principal points of comparison.
 
@@ -1226,11 +1211,11 @@ These observations expose resource/access tradeoffs rather than proving
 that removing conflicts must improve every metric.
 
 Table~\ref{tab:t4-conflicts} summarizes first-batch convolution time and
-shared-memory bank conflicts across the epochs. From epoch 4 to epoch 5,
+shared-memory bank conflicts across the epochs. \textit{From epoch 4 to epoch 5,
 load conflicts fall from 131,816 to zero and store conflicts from
 644,687 to zero, but the convolution-time sum increases from
 18.238 to 19.146 ms. Thus, eliminating those conflicts did not yield
-a timing improvement in the recorded comparison.
+a timing improvement in the recorded comparison.}
 
 \begin{table}[!ht]
 \caption{First-batch Tensor convolution timing and shared-memory bank conflicts. Durations exclude support kernels and inter-kernel gaps; they are not end-to-end inference timings~\cite{t4ncu}.}
@@ -1362,14 +1347,19 @@ All members & Design specification, presentation, and report.\\
 \end{center}
 
 \section{Conclusion}
-The source and saved dev runs document a progression from global-memory
-dot products to shared reuse, implicit patch gathering, per-thread
-register reuse, and staged FP16 MMA. The strongest supported optimization
-story is that operand supply, indexing, and shared layout matter as much
-as selecting the arithmetic instruction. T4 epoch 5 reports 1407.0
-images/s with a dev end-to-end PASS, but this starter does not claim
-final submission acceptance, full-validation completion, or resolution
-of the known FP16 layer failures.
+T1 improved convolution through shared-memory GEMM tiling and more
+efficient im2col lowering. T2 removed the global patch matrix, while T3
+increased register reuse and reached 461.5 images/s. T4 initially
+regressed despite using Tensor Cores, but improved operand staging and
+reuse brought epoch-five throughput to 1407.0 images/s. These T4 results
+use FP16 operands with FP32 accumulation.
+
+The central lesson is to optimize how data reaches the compute units,
+not just the arithmetic itself. T4's conflict-free final epoch did not
+improve recorded timing, showing that better individual metrics need
+not improve overall performance. We recommend profiling to target
+bottlenecks, judging changes by end-to-end throughput, and confirming
+small gains through repeated runs.
 \clearpage
 \appendices
 \section{Evidence Index and Reproduction}

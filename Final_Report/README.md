@@ -59,6 +59,23 @@ duration rows, DRAM throughput, and achieved-performance points without modifyin
 the original PNGs in `figures/`. Captions and discussion distinguish SM utilization
 from FP32 peak performance and explain the upward roofline shift at similar
 arithmetic intensity.
+It also includes a separate two-panel Speed of Light figure for the supplied
+T1 epoch-one elementwise and epoch-two channel-warp **lowering** views.
+Their displayed timing, SM throughput and DRAM throughput are highlighted and
+discussed separately from GEMM. The epoch-one screenshot shows 2.68 ms, rather
+than the matched table's 2.662528 ms; the original matched counters and calculated
+speedup are retained unchanged.
+
+Sections 2.2 and 2.3 adapt the team's
+[T1-to-T3 optimization history on `jas-report`](https://github.com/juliansoh/EE524-ResNet18-Project/blob/jas-report/T1-T3-optimization-report.md),
+cross-checked against the historical T2/T3 kernel sources, READMEs and checker
+transcripts. Both sections include algorithm review, original-line-number
+excerpts, launch/reuse explanations, performance comparisons and remaining
+profiling requirements. Their T1-to-T2 comparison deliberately uses the notes'
+separate 188.7 images/s T1 snapshot; it does not replace the other T1 results.
+The 461.5 images/s T3 result belongs to historical `--conv igemm` K4, not a
+fresh measurement of the later `igemm-reg` port. Unavailable matched NCU metrics
+and exact epoch-to-revision mappings remain explicit placeholders.
 
 Section 2.4 covers all five T4 epochs using the five T4 checker transcripts, current
 `T4/src/kernels/tensor.cu` with original-line-number excerpts, and directly

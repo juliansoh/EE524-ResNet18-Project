@@ -610,6 +610,63 @@ Not every utilization or occupancy metric is expected to improve:
 the measured time of the targeted stage is the relevant optimization
 outcome.
 
+\begin{figure*}[!t]
+\centering
+{\small\textbf{(a) T1 epoch 1: elementwise lowering}\par}
+\smallskip
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(1924,696)
+    \put(0,0){\includegraphics[width=1924pt]{figures/t1-epoch1-lowering-speed-of-light.png}}
+    \color{yellow}\linethickness{3pt}
+    \put(24,267){\framebox(1855,37){}}
+    \put(24,125){\framebox(1855,36){}}
+  \end{picture}%
+}
+\par\medskip
+{\small\textbf{(b) T1 epoch 2: channel-warp lowering}\par}
+\smallskip
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(1940,690)
+    \put(0,0){\includegraphics[width=1940pt]{figures/t1-epoch2-lowering-speed-of-light.png}}
+    \color{yellow}\linethickness{3pt}
+    \put(20,267){\framebox(1851,37){}}
+    \put(20,122){\framebox(1851,37){}}
+  \end{picture}%
+}
+\caption{Supplied T1 lowering Speed of Light views on Tesla T4.
+(a) Epoch-one \code{im2col\_kernel}: 2.68 ms, 70.09\% SM throughput,
+30.08\% DRAM throughput; NCU flags high compute throughput.
+(b) Epoch-two \code{im2col\_channel\_warp\_kernel}: 1.01 ms,
+29.46\% SM throughput, 79.12\% DRAM throughput; NCU flags high memory
+throughput. Yellow boxes highlight the SM-throughput/duration and DRAM
+rows without modifying the original PNGs. These are lowering views,
+not the GEMM roofline plots in
+Figs.~\ref{fig:t1-sol-naive}--\ref{fig:t1-sol-epoch1}.}
+\label{fig:t1-lowering-sol}
+\end{figure*}
+
+\textbf{Lowering utilization across epochs.}
+Figure~\ref{fig:t1-lowering-sol} shows the supplied epoch-one and
+epoch-two lowering screenshots. The displayed duration decreases from
+2.68 to 1.01 ms while SM throughput falls from 70.09\% to 29.46\%
+and DRAM throughput rises from 30.08\% to 79.12\%.
+NCU's classification changes from high compute throughput to high
+memory throughput. Lowering performs address calculations and copies,
+not the GEMM dot products: its SM percentage is not useful FP32
+FLOP/s or roofline attainment. The faster execution with lower SM
+utilization is consistent with reducing repeated coordinate work and
+making memory bandwidth the more prominent limit.
+These screenshots alone do not quantify removed instructions or prove
+fewer transferred bytes.
+
+The epoch-one screenshot displays 2.68 ms rather than the matched
+representative launch's 2.662528 ms. The screenshots retain their
+displayed values; Table~\ref{tab:t1-epoch1-ncu} and the $2.63\times$
+lowering speedup above continue to use the directly extracted matched
+measurements, not a ratio of screenshot-rounded times.
+
 \textbf{Correctness and end-to-end confirmation.}
 The combined checker transcript explicitly distinguishes the three
 paths using \code{--conv im2col-naive}, \code{--conv im2col-tiled},
@@ -658,10 +715,344 @@ and calculation formulas are retained in
 
 
 \subsection{Tier 2: Implicit GEMM}
-\textit{Analysis pending.}
+\label{sec:t2-tier}
+Tier 2 removes explicit im2col materialization while retaining the
+convolution's GEMM formulation and fused epilogue. The implementation is
+\path{T2/src/kernels/conv_igemm.cu}, selected by \code{--conv igemm};
+its GPU kernel is \code{conv\_implicit\_gemm\_kernel}.
+Two checker epochs record 206.1 and 272.1 images/s~\cite{t23runs}.
+The following review describes the retained implementation, rather than
+assuming that the current source is an exact snapshot of both epochs.
+
+The convolution follows this flow:
+\begin{center}
+\small
+\begin{tabular}{c}
+NHWC input and stored filters\\
+$\downarrow$\\
+Gather implicit patch values into per-lane registers\\
+(no global im2col matrix or lowering launch)\\
+$\downarrow$\\
+Broadcast A within a warp; stage W in alternating shared buffers\\
+$\downarrow$\\
+Accumulate several output pixels per lane\\
+$\downarrow$\\
+Fused bias / optional residual / ReLU and global output store
+\end{tabular}
+\end{center}
+
+\subsubsection{Code and algorithm review}
+\textbf{Implicit activation gathering.}
+T1 first writes $A[M,K_d]$ to global scratch and then reads it during
+GEMM. T2 computes the corresponding NHWC input address when an A value
+is needed, inserting zero for spatial padding. The T2 launcher takes
+no scratch pointer, and the T2 executor no longer allocates the im2col
+buffer. This removes materialization and its separate kernel launch,
+not the mathematical patch entries or all repeated input reads.
+
+A block contains four warps, launched as $(32,4)$ threads. Each warp
+owns $WR$ consecutive flattened output pixels across 32 output channels;
+each lane owns one channel and keeps \code{acc[WR]}.
+Thus, a block produces a $(4WR)\times32$ output tile with
+$WR\in\{4,2,1\}$, advancing through the reduction in steps of 32.
+For pixel $r$, lane $q$ gathers the implicit value
+$A[m_r,k_0+q]$ into its private \code{a[r]} register.
+Output-pixel coordinates are decoded before the reduction loop and
+reused. If $C\bmod32=0$, a reduction step remains within one spatial
+filter position; the generic specialization decodes each reduction
+entry and masks tails, including the three-channel stem.
+
+\textbf{Warp broadcast and weight reuse.}
+Listing~\ref{lst:t2-shuffle} shows the cooperative W load and compute
+core, retaining original lines 98--114 from the T2 source.
+The shared array is \code{tileW[2][32][33]}, including row padding:
+8448 source-derived bytes/block. A is not staged in shared memory.
+\begin{lstlisting}[firstnumber=98,numbers=left,numberstyle=\tiny,
+  numbersep=5pt,xleftmargin=1.6em,gobble=8,breakatwhitespace=true,
+  caption={T2: shared weight staging and register-gathered A broadcast.},
+  label={lst:t2-shuffle}]
+        for (int j = tid; j < kTileN * kTileK; j += kWarps * 32) {
+            const int wn = j / kTileK;
+            const int wk = j % kTileK;
+            tileW[buf][wn][wk] = (col0 + wn < N && k0 + wk < Kdim)
+                                     ? to_f32(W[(long long)(col0 + wn) * Kdim + k0 + wk]) : 0.0f;
+        }
+        // One barrier per step: the next step writes the other buffer, which every warp has finished reading
+        // by the time it passes this barrier.
+        __syncthreads();
+
+        #pragma unroll
+        for (int kk = 0; kk < kTileK; ++kk) {
+            const float w = tileW[buf][lane][kk];
+            #pragma unroll
+            for (int r = 0; r < WR; ++r)
+                acc[r] += __shfl_sync(0xffffffffu, a[r], kk) * w;
+        }
+\end{lstlisting}
+
+At reduction offset \code{kk}, the shuffle reads \code{a[r]} from lane
+\code{kk}, broadcasting that activation to all 32 output-channel
+lanes. Each lane multiplies it by its own channel's weight. The
+\code{r} loop reuses that weight across $WR$ output-pixel accumulators.
+For example, with $WR=4$, one shared weight read supplies four
+multiply-accumulates in that lane, while each shuffled activation
+serves 32 channels.
+
+The reduction loop alternates \code{buf} between 0 and 1.
+The barrier at line 106 makes the current W tile visible and ensures
+that a reused buffer is no longer being consumed before it can be
+overwritten two iterations later. This permits one block barrier per
+step; it is not an asynchronous-copy implementation.
+Invalid output lanes still participate in the barriers and shuffles.
+Bias initializes every accumulator; the masked final store applies
+optional residual addition and ReLU.
+
+\textbf{Shape-dependent work assignment.}
+\code{pick\_wr()} chooses 4 when that candidate grid contains at least
+eight blocks per SM, otherwise 2 when its grid contains at least four
+blocks per SM, otherwise 1. Larger $WR$ improves weight reuse, but
+reduces the number of blocks and increases per-lane state. Smaller
+tiles preserve parallel work for sparse grids, including low-resolution
+layers at small batch sizes. These are static block-count heuristics,
+not measured occupancy or a completed autotuning sweep.
+
+\subsubsection{Performance analysis against baseline}
+Table~\ref{tab:t2-checker} uses the recorded T1 comparison snapshot
+and both T2 epochs. All runs use Tesla T4, FP32, dev500, batch 32,
+one warm-up and three timed passes~\cite{t23runs}.
+The 188.7 images/s T1 baseline is a separate saved run; it does not
+replace the 177.5/193.8 images/s combined-transcript comparison in
+Sec.~\ref{sec:t1-performance} or the final named T1 result of
+192.8 images/s.
+
+\begin{table}[!ht]
+\caption{T1-to-T2 checker progression under the same stated device,
+precision, set, batch and timing protocol. All runs report overall
+PASS. These are normal engine timings, not NCU kernel durations.}
+\label{tab:t2-checker}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrr@{}}
+\toprule
+Recorded path & Median (ms) & Images/s\\
+\midrule
+T1 comparison / \code{im2col} & 2649.97 & 188.7\\
+T2 epoch 1 / \code{igemm} & 2425.84 & 206.1\\
+T2 epoch 2 / \code{igemm} & 1837.27 & 272.1\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The final T2 snapshot improves throughput by
+$272.1/188.7=1.442\times$, or 44.2\%, relative to the selected T1
+baseline. Median runtime decreases by 812.70 ms, or 30.7\%.
+Within T2, epoch two reduces the epoch-one median by 588.57 ms
+(24.3\%), with 32.0\% higher throughput.
+The source explains how eliminating im2col materialization and reusing
+weights can reduce work, but whole-engine timing alone does not
+quantify the DRAM-byte saving or isolate the contribution of each edit.
+Exact source revisions separating the two epochs remain to be mapped.
+
+Both T2 checker epochs retain 100\% top-1 agreement, finite logits,
+and consistent top-5 outputs. Their maximum/mean absolute logit errors
+are $3.433\times10^{-5}$ and $2.595\times10^{-6}$~\cite{t23runs}.
+This confirms the saved development-set checks, not full-validation
+completion.
+
+\textbf{Strengths, challenges, and remaining work.}
+T2 eliminates the global patch buffer and one launch per convolution,
+and amortizes shared weight reads over several pixels. Direct gathers,
+shuffle instructions, register state, and address arithmetic remain
+costs. Pixel tiles are still on grid y; the retained launch decomposition
+has a documented stem batch limit of about 83. Larger batch support
+therefore requires a launch-layout change, not just removal of scratch.
+
+\todo{Map both T2 epochs to frozen source/build identities and the
+specific edits between them. The saved epoch-one NCU binary is
+\path{T2/ncu-profile_reports/Final-project-T2-igemm-epoch1.ncu-repz};
+insert its verified plots and obtain matched final-epoch T1/T2 captures
+for kernel time, DRAM bytes, shuffle/stall metrics, registers,
+occupancy, and measured peak allocation. Do not infer these counters
+or a roofline percentage from the images/s gain.}
 
 \subsection{Tier 3: Register Tiling}  
-\textit{Analysis pending.}
+\label{sec:t3-tier}
+Tier 3 retains implicit patch gathering and the fused epilogue, but
+replaces T2's register-gather/shuffle organization with K4 one-dimensional
+block tiling. The historical implementation is
+\path{T3/src/kernels/conv_igemm.cu}, selected by \code{--conv igemm};
+its GPU kernel is \code{conv\_k4\_kernel}.
+The recorded K4 checker snapshot reaches 461.5 images/s~\cite{t23runs}.
+In the later T4 workspace this design is retained separately as
+\path{T4/src/kernels/conv_igemm_reg.cu}, selected by \code{igemm-reg}.
+The historical result must not be relabeled as a new timing of that port.
+
+The convolution follows this flow:
+\begin{center}
+\small
+\begin{tabular}{c}
+NHWC input and stored filters\\
+$\downarrow$\\
+Cooperatively gather A and load W into shared slices\\
+(no global im2col matrix)\\
+$\downarrow$\\
+Load one weight into a register; reuse across $T_M$ pixels\\
+$\downarrow$\\
+Retain $T_M$ FP32 accumulators per thread\\
+$\downarrow$\\
+Fused bias / optional residual / ReLU and global output store
+\end{tabular}
+\end{center}
+
+\subsubsection{Code and algorithm review}
+\textbf{Block and thread ownership.}
+A block computes $B_M\times64$ outputs and advances through $K_d$
+in slices of $B_K=8$. One thread owns \emph{one output channel}
+and $T_M$ consecutive flattened output pixels, not all 64 channels.
+With flat thread index \code{tid}, \code{tx=tid\%64} selects the
+channel and \code{ty=tid/64} selects the pixel group. Its outputs are
+\[
+ Y[row_0+ty\,T_M+r,\;col_0+tx],\qquad 0\le r<T_M.
+\]
+For example, with $B_M=64,T_M=8$, thread 69 has
+\code{tx=5,ty=1}; it owns channel \code{col0+5} for rows
+\code{row0+8} through \code{row0+15}.
+
+\textbf{Cooperative staging and register reuse.}
+The shared slices are \code{As[BM*8]} and \code{Bs[64*9]}.
+The extra W entry per row is padding, not a ninth reduction value.
+Threads gather A directly from NHWC input and load W in
+k-contiguous order, zero-filling spatial and reduction boundaries.
+Coordinates for each thread's assigned A-loading rows are decoded
+before the reduction loop. An aligned $C\bmod8=0$ specialization
+keeps each slice within a filter position; a generic path handles
+the stem and reduction tails.
+
+Listing~\ref{lst:t3-k4-core} retains original lines 112--124 from
+the T3 source.
+\begin{lstlisting}[firstnumber=112,numbers=left,numberstyle=\tiny,
+  numbersep=5pt,xleftmargin=1.6em,gobble=8,breakatwhitespace=true,
+  caption={T3: one weight register feeds several output-pixel totals.},
+  label={lst:t3-k4-core}]
+        __syncthreads();
+
+        // One W value in a register is reused for TM pixels; A reads are a smem broadcast within the warp.
+        #pragma unroll
+        for (int dot = 0; dot < kBK; ++dot) {
+            const float w = Bs[tx * (kBK + 1) + dot];
+            #pragma unroll
+            for (int r = 0; r < TM; ++r)
+                acc[r] += As[(ty * TM + r) * kBK + dot] * w;
+        }
+        // All threads must finish reading before the next slice overwrites smem.
+        __syncthreads();
+    }
+\end{lstlisting}
+
+The first barrier makes both slices available. For each \code{dot},
+the thread reads one W value into \code{w} and reuses it across
+$T_M$ accumulators. Within a warp, the A address is shared by all
+lanes for fixed \code{r} and \code{dot}, enabling shared-memory
+broadcast across output channels. Thus, $T_M=8$ gives eight
+multiply-accumulates per thread-private W value.
+The second barrier prevents a subsequent slice from overwriting data
+still in use. This kernel uses two barriers per slice and has no
+double buffering.
+
+For a full output tile, each staged A value serves 64 output channels
+and each staged W value serves $B_M$ output pixels. This is
+source-level reuse, not a measured DRAM-traffic reduction.
+The shared allocation is $4(8B_M+64\cdot9)$ bytes, or 4352 bytes
+for $B_M=64$. Padding is intended to improve W access; it does not
+establish a measured zero-bank-conflict result.
+
+\textbf{Shape selection and launch geometry.}
+Table~\ref{tab:t3-tiles} summarizes the three retained configurations.
+The block count is
+$\lceil M/B_M\rceil\lceil N/64\rceil$; its comparison with device
+SM count selects a tile, rather than the spatial resolution alone.
+
+\begin{table}[!ht]
+\caption{T3 K4 shape configurations and static selection order.
+Block-count thresholds are initial heuristics, not measured occupancy.}
+\label{tab:t3-tiles}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}rrrY@{}}
+\toprule
+$B_M$ & $T_M$ & Threads & Select when\\
+\midrule
+64 & 8 & 512 & Candidate grid has at least 4 blocks/SM.\\
+32 & 8 & 256 & Otherwise, candidate grid has at least 2 blocks/SM.\\
+16 & 4 & 256 & Otherwise, retain more blocks with a shorter tile.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Larger tiles amortize staging across more outputs, while shorter
+tiles preserve grid parallelism for smaller workloads.
+Original lines 168--169 show the changed decomposition:
+\begin{lstlisting}[firstnumber=168,numbers=left,numberstyle=\tiny,
+  numbersep=5pt,xleftmargin=1.6em,gobble=4,breakatwhitespace=true,
+  caption={T3: pixel tiles move to grid x; channel tiles use grid y.},
+  label={lst:t3-grid}]
+    const dim3 grid((unsigned)((M + BM - 1) / BM), (unsigned)((p.K + kBN - 1) / kBN));
+    const dim3 block(BM * kBN / TM);
+\end{lstlisting}
+Putting pixel tiles on grid x removes T2's specific grid-y batch
+restriction, not all possible capacity limits. Bias initializes each
+accumulator; valid output entries receive optional residual addition
+and ReLU at the final store. Threads needed for cooperative loads and
+barriers are not discarded simply because their own output is invalid.
+
+\subsubsection{Performance analysis against baseline}
+Table~\ref{tab:t3-checker} compares final T2 with the historical T3
+K4 snapshot under the same stated Tesla T4, FP32, dev500, batch-32,
+one-warm-up/three-timed-pass protocol~\cite{t23runs}.
+
+\begin{table}[!ht]
+\caption{T2-to-T3 normal engine comparison. Both saved checker
+runs report overall PASS; these are not per-kernel NCU timings.}
+\label{tab:t3-checker}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrr@{}}
+\toprule
+Recorded implementation & Median (ms) & Images/s\\
+\midrule
+T2 epoch 2 / \code{igemm} & 1837.27 & 272.1\\
+Historical T3 K4 / \code{igemm} & 1083.32 & 461.5\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Throughput improves by $461.5/272.1=1.696\times$, or 69.6\%.
+Median runtime decreases by 753.95 ms, or 41.0\%.
+Unlike the T1-to-T2 transition, both implementations already avoid
+the global im2col buffer. The design rationale is therefore improved
+block-level operand reuse and a longer per-thread weight-reuse span,
+with tile size adapted to the available grid.
+The timing confirms the end-to-end gain, but does not individually
+measure the contribution of staging, register reuse, or dispatch.
+
+The T3 run retains 100\% top-1 agreement, finite logits, and consistent
+top-5 outputs, with the same reported maximum/mean absolute logit
+errors as T2: $3.433\times10^{-5}$ and $2.595\times10^{-6}$.
+This is one recorded K4 development-set result, not evidence that a
+complete T3 tuning sweep or full-validation run was completed.
+
+\textbf{Strengths, challenges, and remaining work.}
+T3 improves operand reuse without reintroducing a global patch buffer,
+and resolves the earlier pixel-grid-y launch limitation. Its short
+eight-value reduction slices still require two barriers each, and
+larger register tiles may increase resource pressure.
+The implemented register tile is one-dimensional; two-dimensional
+per-thread tiles, vector loads, double buffering, and a measured
+per-shape sweep remain future work rather than completed optimizations.
+
+\todo{Add a matched T3 NCU capture and T2/T3 representative-layer
+comparison: duration, DRAM bytes, shared load/store conflicts,
+registers/thread, occupancy, spills, and barrier/issue stalls.
+Insert roofline plots with the correct FP32 work and traffic
+definitions. Record the frozen K4 revision and any additional epochs;
+measure the later T4-workspace \code{igemm-reg} port separately.}
 
 \subsection{Tier 4: Tensor Cores}
 \label{sec:t4-tier}
@@ -1823,10 +2214,14 @@ The last two are separate runs, not replacements for the 193.8 images/s
 combined-transcript snapshot.
 
 \textbf{T2/T3 timing and mapping:}
+\path{T1/T1-output-transcript.txt} (188.7 images/s comparison baseline);
 \path{T2/T2-output-transcript-epoch1.txt};
 \path{T2/T2-output-transcipt-epoch2.txt} (spelling as stored);
 \path{T3/T3-output-transcript.txt};
 \path{T3/README.md}; \path{T3/src/kernels/conv_igemm.cu}.
+Sections~\ref{sec:t2-tier} and~\ref{sec:t3-tier} review the historical
+T2/T3 source files directly; the later kernel-family review also
+identifies their retained T4-workspace implementations.
 
 \textbf{T4 checked timing:}
 \path{T4/T4-output-transcript-epoch1.txt};
@@ -1901,6 +2296,15 @@ Team 8, saved Nsight Compute reports in \path{T4/ncu-profile_reports/}:
 Counters extracted offline with NVIDIA's Python Report Interface
 2026.4.0; provenance and units:
 \path{Final_Report/T1_Nsight_Comparison.json}.
+\bibitem{t23runs}
+Team 8, saved T1 comparison and T2/T3 checker transcripts:
+\path{T1/T1-output-transcript.txt} (188.7 images/s),
+\path{T2/T2-output-transcript-epoch1.txt},
+\path{T2/T2-output-transcipt-epoch2.txt} (spelling as stored), and
+\path{T3/T3-output-transcript.txt}.
+Historical implementations:
+\path{T2/src/kernels/conv_igemm.cu} and
+\path{T3/src/kernels/conv_igemm.cu}.
 \bibitem{t4runs}
 Team 8, saved checker transcripts:
 \path{T4/T4-output-transcript-epoch1.txt},

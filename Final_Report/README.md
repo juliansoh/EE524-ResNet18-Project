@@ -39,8 +39,8 @@ the EE316 template rather than standard IEEE conference heading typography.
 The title-block identity follows the Team 8 design specification, with the document
 type changed to final report; the date is generated at compilation with `\today`.
 
-The report reviews every kernel source file under `T4/src/kernels/`, including
-retained experiments and unchanged operations. It uses saved checker transcripts,
+The report's tier analysis discusses convolution kernels under `T4/src/kernels/`
+and the historical T2/T3 sources. It uses saved checker transcripts,
 local submission metadata, source comments, and the design specification.
 Section 2.1.2 also contains counters extracted directly from the
 saved naive and T1 Nsight reports using NVIDIA's Python Report Interface
@@ -77,9 +77,12 @@ The 461.5 images/s T3 result belongs to historical `--conv igemm` K4, not a
 fresh measurement of the later `igemm-reg` port. Unavailable matched NCU metrics
 and exact epoch-to-revision mappings remain explicit placeholders.
 
-Section 2.4 covers all five T4 epochs using the five T4 checker transcripts, current
-`T4/src/kernels/tensor.cu` with original-line-number excerpts, and directly
-extracted counters from all five Tensor profiles.
+Section 2.4 summarizes all five T4 epochs using the five T4 checker transcripts,
+current `T4/src/kernels/tensor.cu`, and directly extracted counters from all five
+Tensor profiles. Section 2.4.1 focuses the detailed comparison on epoch one
+versus epochs four/five rather than an epoch-by-epoch code walkthrough.
+It distinguishes epoch five's successful bank-conflict elimination from the
+slight throughput drop observed in the saved three-pass runs.
 [T4 extracted evidence](T4_Nsight_Comparison.json) records source hashes,
 counter names/units, capture coverage, checker provenance and formulas.
 Its primary baseline is the batch-32 FP32 naive explicit-im2col capture used

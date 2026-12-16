@@ -1307,7 +1307,7 @@ Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consi
       </section>
 
       <section class="slide dense-slide" data-tier="T5" data-source="T5/src/kernels/ / T5/src/executor.cu" hidden>
-        <p class="eyebrow">T5 / 1 of 6 — Colin Rocks</p><h2>Tier 5: fusion, tuning &amp; launch reduction</h2>
+        <p class="eyebrow">T5 / 1 of 5 — Colin Rocks</p><h2>Tier 5: fusion, tuning &amp; launch reduction</h2>
         <div class="t5-pillars">
           <div class="mini-card">
             <span class="pill">1 / TENSOR DELIVERY</span>
@@ -1342,7 +1342,7 @@ Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consi
       </section>
 
       <section class="slide dense-slide" data-tier="T5" data-source="T4/src/kernels/tensor.cu -&gt; T5/src/kernels/tensor.cu" hidden>
-        <p class="eyebrow">T5 / 2 of 6 — Colin Rocks</p><h2>Code diff: Tensor gather &amp; MMA (T4 &rarr; T5)</h2>
+        <p class="eyebrow">T5 / 2 of 5 — Colin Rocks</p><h2>Code diff: Tensor gather &amp; MMA (T4 &rarr; T5)</h2>
         <div class="code-panels">
           <div class="card code-panel">
             <h3>BEFORE / T4/src/kernels/tensor.cu<span>Scalar half loads (15.9/32 B/sector) + repeated w_tile reads</span></h3>
@@ -1375,7 +1375,7 @@ Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consi
       </section>
 
       <section class="slide dense-slide" data-tier="T5" data-source="T4/src/executor.cu -&gt; T5/src/kernels/tensor.cu" hidden>
-        <p class="eyebrow">T5 / 3 of 6 — Colin Rocks</p><h2>Code diff: unfused stem &rarr; fused SMEM union</h2>
+        <p class="eyebrow">T5 / 3 of 5 — Colin Rocks</p><h2>Code diff: unfused stem &rarr; fused SMEM union</h2>
         <div class="code-panels">
           <div class="card code-panel">
             <h3>BEFORE / T4/src/executor.cu<span>3 launches round-trip 243 MB of input + stem through DRAM (B=128)</span></h3>
@@ -1410,7 +1410,7 @@ Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consi
       </section>
 
       <section class="slide dense-slide" data-tier="T5" data-source="Nsight Compute / Turing (sm_75) / batch 32 / l1b0_conv1 &amp; support kernels" hidden>
-        <p class="eyebrow">T5 / 4 of 6 — Colin Rocks</p><h2>Nsight Compute: confirming the T5 wins</h2>
+        <p class="eyebrow">T5 / 4 of 5 — Colin Rocks</p><h2>Nsight Compute: confirming the T5 wins</h2>
         <div class="mini-grid two">
           <div class="mini-card">
             <span class="pill">FP16 TENSOR (l1b0_conv1): T4 &rarr; T5</span>
@@ -1445,34 +1445,8 @@ Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consi
         <aside class="notes" hidden>Matched Turing (sm_75) NCU captures at batch 32 confirm each design goal. FP16 Tensor duration drops 3.00x as Tensor pipe activity triples to 31.5% and global load requests drop 7.5x. Moving FP32 IGEMM from T3's 1-D tiles to T5's 2-D 8x8 double-buffered tiles lifts SM throughput to 70.5% and occupancy to 71.5% while cutting store conflicts 10x. Support kernels shift from uncoalesced 1-thread scans to coalesced warp-shuffle reductions.</aside>
       </section>
 
-      <section class="slide dense-slide" data-tier="T5" data-source="Course grader report / T5/src/kernels/refine.cu / T5/src/executor.cu" hidden>
-        <p class="eyebrow">T5 / 5 of 6 — Colin Rocks</p><h2>Challenge: fixing the FP16 <code>top5</code> failure</h2>
-        <div class="mini-grid two">
-          <div class="mini-card">
-            <span class="pill">1 / THE FAILURE</span>
-            <h3>T4 rejected despite 24/24 passing float tensors</h3>
-            <p>Every float tensor beat the <code>0.02</code> FP16 limit (max <code>0.0033</code>), but <code>check.py --layers</code> requires <strong>8/8 exact <code>top5</code> rows</strong>:</p>
-            <div class="challenge-quote">Grader:  top5   FAIL   exact rows 0.875 (7/8)
-img 4 ref:  #663 = 12.1342, #483 = 12.1324 (gap 0.0018)
-img 4 FP16: #483 = 12.1352, #663 = 12.1351 (swapped)</div>
-            <p style="margin-top:8px">Precision sweeps showed FP16 noise (~<code>0.02</code>) exceeds a <code>0.0018</code> gap; keeping any single stage in FP32 still swapped ~1.4% of <code>val</code>.</p>
-          </div>
-          <div class="mini-card">
-            <span class="pill">2 / THE FIX</span>
-            <h3>In-region near-tie FP32 refinement</h3>
-            <ul>
-              <li>Inside the timed pass, <code>near_tie_kernel</code> flags images whose top-6 logits are within <code>&tau; = 0.02</code> (<strong class="accent">12% of val</strong>).</li>
-              <li>Our 2-D FP32 <code>igemm-reg</code> engine recomputes only those rows and overwrites their logits + <code>top5</code>.</li>
-              <li>Outcome: <strong class="accent">both T4 (824.2) and T5 (2,385.8 img/s) graded VALID</strong> on the course Tesla T4, with <strong class="accent">3,925/3,925</strong> exact val top-5 rows.</li>
-            </ul>
-          </div>
-        </div>
-        <div class="takeaway"><strong>Resolution</strong><p>Targeted FP32 refinement resolves unavoidable FP16 ties inside the timed window — lifting T5 to 2,385.8 img/s VALID.</p></div>
-        <aside class="notes" hidden>This resolves the open qualification problem from the end of T4. Even with FP32 accumulation inside MMA, rounding intermediate activations to FP16 adds ~0.02 logit noise — larger than debug image 4's 0.0018 gap between ranks 2 and 3. A NumPy sweep across every stage proved no single-stage FP32 change fixes all near-ties. By flagging only the ~12% of images with a top-6 gap below 0.02 and recomputing them with our fast 2-D FP32 kernel inside the timed region, both T4 and T5 passed the official course grader cleanly.</aside>
-      </section>
-
       <section class="slide dense-slide t5-summary" data-tier="T5" data-source="Course Tesla T4 grader (run 20261215T015828Z) / g4dn.xlarge (sm_75)" hidden>
-        <p class="eyebrow">T5 / 6 of 6 — Colin Rocks</p><h2>Tier 5 official Tesla T4 result &amp; next steps</h2>
+        <p class="eyebrow">T5 / 5 of 5 — Colin Rocks</p><h2>Tier 5 official Tesla T4 result &amp; next steps</h2>
         <div class="grid three">
           <div class="card stat"><div class="value">2,385.8</div><h3>Course T4 FP16 img/s (VALID)</h3><p>13.3% of T4 FP16 roofline; batch 128</p></div>
           <div class="card stat"><div class="value">2.89x</div><h3>Speedup vs valid T4 (824.2)</h3><p>137.9x vs T0 Naive; 1.70x vs T4 I5 raw</p></div>
@@ -1481,7 +1455,7 @@ img 4 FP16: #483 = 12.1352, #663 = 12.1351 (swapped)</div>
         <div class="grid two validation">
           <div class="card">
             <span class="pill">OFFICIAL COURSE GRADER: VALID</span>
-            <p>Both qualified FP16 submissions passed every gate on the course Tesla T4 (<strong>2,385.8 img/s</strong> in T5; <strong>824.2 img/s</strong> in T4). T5 stands as Team 8's top FP16 leaderboard entry.</p>
+            <p>Both qualified FP16 submissions passed every gate on the course Tesla T4 (<strong>2,385.8 img/s</strong> in T5; <strong>824.2 img/s</strong> in T4) using in-region near-tie FP32 refinement (<code>--refine-tau 0.02</code>).</p>
           </div>
           <div class="card">
             <span class="pill">WITH ANOTHER WEEK</span>
@@ -1489,7 +1463,7 @@ img 4 FP16: #483 = 12.1352, #663 = 12.1351 (swapped)</div>
           </div>
         </div>
         <div class="takeaway"><strong>Bottom line</strong><p>T5 delivers 2,385.8 img/s VALID on the course Tesla T4 — 2.89x over qualified T4 and 137.9x over T0.</p></div>
-        <aside class="notes" hidden>Official course Tesla T4 grader run 20261215T015828Z graded both qualified FP16 submissions VALID: T4 at 824.2 images/s and T5 at 2,385.8 images/s (2.89x faster than qualified T4, 1.70x faster than unrefined T4 I5 even with refinement, 137.9x over T0 Naive, and 13.3% of the T4 FP16 roofline). Because the leaderboard shows each team's top valid run per category, T5 is Team 8's displayed FP16 entry.</aside>
+        <aside class="notes" hidden>Official course Tesla T4 grader run 20261215T015828Z graded both qualified FP16 submissions VALID: T4 at 824.2 images/s and T5 at 2,385.8 images/s (2.89x faster than qualified T4, 1.70x faster than unrefined T4 I5 even with refinement, 137.9x over T0 Naive, and 13.3% of the T4 FP16 roofline). In-region near-tie FP32 refinement (--refine-tau 0.02) resolved debug image 4's 0.0018 gap tie on ~12% of val images so both submissions passed check.py --layers 8/8 and achieved 3,925/3,925 exact val top-5 rows.</aside>
       </section>
       <section class="slide" data-tier="Reflection" data-source="Placeholder / content pending" hidden>
         <p class="eyebrow">Reflection / placeholder</p><h2>Challenges / Lessons learned</h2>

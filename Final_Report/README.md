@@ -3,6 +3,9 @@
 - [Compiled PDF](ResNet18_Final_Report.pdf)
 - [Editable LaTeX source](ResNet18_Final_Report.tex)
 
+The main report calls optimization revisions "iterations." Existing artifact
+filenames and paths retain "epoch" where applicable so that they remain valid.
+
 ## Standalone learning guides
 
 - [T1 epoch 1](T1-epoch1.pdf) ([LaTeX source](T1-epoch1.tex)):

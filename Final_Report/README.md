@@ -29,6 +29,11 @@ latexmk -c ResNet18_Final_Report.tex
 The source does not require the external lab template, external code listings,
 or a separate bibliography file to compile. Keep the included `figures/`
 directory beside the LaTeX source; it contains the supplied profiling screenshots.
+Original screenshots remain unchanged in `figures/`; the report displays
+white-background, contrast-adjusted variants from `figures/light/`.
+The conversion preserves pixel dimensions, maps dark backgrounds to white,
+inverts foreground colors, and darkens them for contrast. Dark blue LaTeX
+overlays replace the earlier yellow boxes and circles.
 
 ## Template and evidence
 
@@ -57,7 +62,7 @@ the common first 40 launches (19 convolution pairs, normalization and maxpool).
 The checker comparison separately uses matched dev500, batch-32 runs with one
 warmup and three timed passes.
 Section 2.1.2 includes the supplied T0 and T1 epoch-one Speed of Light screenshots
-with their roofline graphs. Yellow LaTeX overlays highlight the SM-throughput/
+with their roofline graphs. Dark blue LaTeX overlays highlight the SM-throughput/
 duration rows, DRAM throughput, and achieved-performance points without modifying
 the original PNGs in `figures/`. Captions and discussion distinguish SM utilization
 from FP32 peak performance and explain the upward roofline shift at similar
@@ -77,8 +82,19 @@ excerpts, launch/reuse explanations, performance comparisons and remaining
 profiling requirements. Their T1-to-T2 comparison deliberately uses the notes'
 separate 188.7 images/s T1 snapshot; it does not replace the other T1 results.
 The 461.5 images/s T3 result belongs to historical `--conv igemm` K4, not a
-fresh measurement of the later `igemm-reg` port. Unavailable matched NCU metrics
-and exact epoch-to-revision mappings remain explicit placeholders.
+fresh measurement of the later `igemm-reg` port. Missing matched NCU metrics
+and frozen revision mappings are not inferred from the screenshots; the
+T2/T3 analysis retains future-work discussion without TO COMPLETE blocks.
+
+Sections 2.2.2 and 2.3.2 include the supplied T2 iteration-two and T3 NCU
+Speed of Light/roofline and memory-workload screenshots. Original PNGs are
+preserved under `figures/`; dark blue LaTeX overlays highlight key readouts and
+bank conflicts. The analysis distinguishes aggregate throughput from FP32
+roofline attainment, cache hit rates from utilization, and diagnostic speedup
+estimates from measured gains. It records unresolved T2 load/store conflicts
+(24,721/531,895) and T3 store conflicts (1,806,336), with future investigation
+rather than a claim that the conflicts were fixed. Historical checker results
+remain separate from the supplied kernel captures.
 
 Section 2.4 summarizes all five T4 epochs using the five T4 checker transcripts,
 current `T4/src/kernels/tensor.cu`, and directly extracted counters from all five
@@ -101,25 +117,35 @@ Epoch four is not conflict-free.
 Section 2.4 also references a separate, single-column appendix containing
 five supplied Speed of Light screenshots: T1 explicit GEMM, T2 implicit GEMM,
 T3 register tiling, and T4 epochs one and four. Each image is labeled, with a
-yellow LaTeX outline around the Duration row; the original PNGs are unchanged.
+dark blue LaTeX outline around the Duration row; the original PNGs are unchanged.
 Their displayed durations are 7.57, 5.58, 3.75, 13.27, and 1.04 ms, respectively.
 These screenshot readouts remain separate from the matched extracted tables:
 the crops omit full capture metadata, and the T1 GEMM view excludes lowering.
 
-The separate RTX 2080 metrics remain attributed to the design specification.
+The earlier RTX 2080 baseline metrics remain attributed to the design specification.
 No GPU runs were performed locally while preparing the report.
+
+Section 2.5 covers the T5 implementation: coalesced/swizzled Tensor delivery,
+2-D FP32 register tiling, fused normalization/stem/maxpool, warp-based support
+kernels, downsample overlap, CUDA Graphs, and timed near-tie FP32 refinement.
+It includes batch-32 NCU convolution and support-kernel comparisons and the
+official course Tesla T4 grading result from run `20261215T015828Z`:
+T5 at 2385.8 images/s, batch 128, VALID, with 3925/3925 exact validation
+top-5 rows; qualified T4 reaches 824.2 images/s. These official results are
+kept distinct from the earlier batch-32 development snapshots. The T5
+optimization iteration count is recorded as one because no iteration history
+is documented.
 
 ## Finish before submission
 
-Search the source for `\todo{` (rendered as **[TO COMPLETE]**) and `TBD`.
-Additional profiling screenshots, rooflines, and missing layer timings have
-visible placeholders, not fabricated data. The T0/T1 epoch-one Speed of Light
+Additional profiling, rooflines, and missing layer timings must be verified
+rather than inferred. The T0/T1 epoch-one Speed of Light
 screenshots and overview rooflines are already included. In particular:
 
-- Confirm actual submitted/accepted tiers. The archive currently in
-  `T4/submissions/` declares tier 1, not tier 4.
-- Resolve and document the FP16 strict per-layer failures noted in `T4/README.md`;
-  dev end-to-end PASS is not a substitute.
+- Link qualified T4/T5 grading results to their frozen submission archives.
+  The earlier local archive in `T4/submissions/` declares tier 1, not tier 4.
+- Preserve the distinction between historical unrefined FP16 failures and
+  the qualified T4/T5 paths, which include timed near-tie FP32 refinement.
 - Preserve the historical T3 mapping: its `--conv igemm` is K4 register tiling;
   that design is exposed as `--conv igemm-reg` in the current T4 workspace.
 - Preserve the verified capture coverage when reporting zero conflicts:

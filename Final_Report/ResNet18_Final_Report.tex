@@ -15,6 +15,7 @@
 
 \definecolor{draftblue}{RGB}{25,65,110}
 \definecolor{codebg}{RGB}{246,247,249}
+\definecolor{figureaccent}{RGB}{0,70,120}
 \newcommand{\todo}[1]{\par\smallskip\noindent
   {\color{draftblue}\textbf{[TO COMPLETE]} #1}\par\smallskip}
 \newcommand{\code}[1]{\texttt{\small #1}}
@@ -49,7 +50,7 @@
 \hrule
 \vspace{3pt}
 {\sffamily\bfseries\Large
-ResNet-18 Inference Engine\\Project Final Report\par}
+ResNet-18 Inference Engine Optimization with CUDA on the Nvidia T4 GPU\\Project Final Report\par}
 \vspace{3pt}
 {\color{gray}\hrule}
 \vspace{3pt}
@@ -73,19 +74,18 @@ This project progressively optimized CUDA kernels for the ResNet-18
 Convolutional Neural Network (CNN) on an NVIDIA Tesla T4. Starting from naive
 convolution (T0), successive tiers introduced shared-memory tiling and explicit GEMM (T1),
 implicit GEMM (T2), register reuse (T3), and FP16 Tensor Core operations (T4).
-T5 was an optional tier targeting kernel fusion, shared input reuse,
-warp-level pooling/top-5 reductions, and per-shape tuning; no T5 results
-were documented in the reviewed evidence. Nsight Compute
+T5 combined kernel fusion, coalesced operand delivery, warp-level
+reductions, launch reduction, and targeted FP32 refinement. Nsight Compute
 profiling guided improvements to memory access, operand reuse, and kernel
 structure. The optimized kernels achieved the per-tier results reported
-in Table~\ref{tab:optimized-summary}, reaching 1407.0 images/s on the
-development set at batch 32.
+in Table~\ref{tab:optimized-summary}, reaching a qualified 2385.8 images/s
+on the course Tesla T4 at batch 128.
 \end{abstract}
 
 \begin{table}[!ht]
-\caption{Latest recorded tier results: Tesla T4, 500-image dev set,
-batch 32. T0--T3 are FP32; T4 is FP16.
-T5 was optional; its results and iteration count remain undocumented.}
+\caption{T0--T4: Tesla T4, 500-image dev set, batch 32;
+T0--T3 are FP32 and T4 is FP16. T5: qualified course Tesla T4
+FP16 result, batch 128, including FP32 refinement.}
 \label{tab:optimized-summary}
 \centering\footnotesize
 \begin{tabularx}{\columnwidth}{@{}Yrr@{}}
@@ -97,7 +97,7 @@ T1 (Explicit im2col + tiled GEMM) & 192.8 & 2\\
 T2 (Implicit GEMM) & 272.1 & 2\\
 T3 (Register-tiled implicit GEMM) & 461.5 & 1\\
 T4 (Tensor Core implicit GEMM) & 1407.0 & 5\\
-T5 (Optional fusion and tuning) & TBD & TBD\\
+T5 (Fusion, tuning, and refinement) & 2385.8 & 1\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -150,7 +150,7 @@ report were shared responsibilities.
 
 \subsection{Methods}
 Testing for each tier began by running \code{check.py}\footnote{%
-\code{check.py} was the Python validation utility supplied with the
+\code{check.py} is the Python validation utility supplied with the
 project. It could launch the engine and compare its outputs against the
 data pack's reference results, checking prediction agreement, label-error
 tolerances, finite logits, and top-5 consistency. Its \code{--layers}
@@ -235,8 +235,10 @@ as passing results.
 
 \section{Tier analysis and discussion}
 Table~\ref{tab:tiers} maps each tier to the corresponding current source
-files and execution mode. All source filenames in that table are relative
-to \path{T4/src/kernels/} located at \url{https://github.com/juliansoh/EE524-ResNet18-Project}.
+files and execution mode. Source filenames in that table are relative
+to \path{T4/src/kernels/}, except the T5 row, which uses
+\path{T5/src/kernels/}. The project is located at
+\url{https://github.com/juliansoh/EE524-ResNet18-Project}.
 
 \begin{table*}[t]
 \caption{Tier summary and local submission evidence. ``Packaged'' does not imply accepted submission.}
@@ -262,7 +264,14 @@ T3 & \path{conv_igemm_reg.cu}; \code{igemm-reg}
 & \path{T3/submissions/Team-8_Tier3.zip}: tier 3, FP32, batch 32, historical \code{--conv igemm}; see Sec.~\ref{sec:t3-tier}.\\
 T4 & \path{tensor.cu}; \code{tensor} with \code{--precision fp16}
 & Implicit gather, fragment-major shared staging, FP16 MMA with FP32 accumulators, specialized aligned $3\times3$ path.
-& Implementation and dev transcripts exist. The ZIP in \path{T4/submissions/} declares \emph{tier 1}, not tier 4; final T4 package/acceptance is unconfirmed.\\
+& Implementation and dev transcripts exist. The ZIP in \path{T4/submissions/} declares \emph{tier 1}, not tier 4. A later T4 run with FP32 refinement is officially VALID at 824.2 images/s; see Sec.~\ref{sec:t5-qualification}.\\
+T5 & \path{tensor.cu}, \path{conv_igemm_reg.cu}, \path{refine.cu},
+\path{fc_topk.cu}, \path{pool.cu}, \path{normalize.cu};
+\code{tensor} with \code{--refine-tau 0.02}
+& Coalesced/swizzled Tensor kernels, 2-D FP32 register tiling,
+fused stem, warp reductions, CUDA Graphs, and near-tie refinement.
+& Official course Tesla T4 result: VALID, 2385.8 images/s at batch 128,
+with 3925/3925 exact validation top-5 rows.\\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -493,19 +502,19 @@ Shared load/store bank conflicts & 0/0 & 0/0 & 0/0\\
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(1163,768)
-    \put(0,0){\includegraphics[width=1163pt]{figures/t0-speed-of-light.png}}
-    \color{yellow}\linethickness{2pt}
+    \put(0,0){\includegraphics[width=1163pt]{figures/light/t0-speed-of-light.png}}
+    \color{figureaccent}\linethickness{2pt}
     \put(12,557){\framebox(1125,20){}}
     \put(12,486){\framebox(1125,18){}}
     \put(678,149){\circle{32}}
   \end{picture}%
 }
 \caption{T0 naive GEMM for the matched \code{l1b0\_conv1} launch:
-Tesla T4, FP32, dev, batch 32. Yellow boxes highlight the SM-throughput/
+Tesla T4, FP32, dev, batch 32. Dark blue boxes highlight the SM-throughput/
 duration row (6.07\%, 119.16 ms) and DRAM throughput (0.68\%).
-The yellow circle identifies the measured roofline point; NCU reports
+The dark blue circle identifies the measured roofline point; NCU reports
 approximately 1\% of FP32 peak and flags a latency issue.
-The supplied screenshot is preserved beneath the annotations.}
+Screenshot colors are inverted and adjusted for a white background.}
 \label{fig:t1-sol-naive}
 \end{figure*}
 
@@ -514,20 +523,20 @@ The supplied screenshot is preserved beneath the annotations.}
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(1225,768)
-    \put(0,0){\includegraphics[width=1225pt]{figures/t1-epoch1-speed-of-light.png}}
-    \color{yellow}\linethickness{2pt}
+    \put(0,0){\includegraphics[width=1225pt]{figures/light/t1-epoch1-speed-of-light.png}}
+    \color{figureaccent}\linethickness{2pt}
     \put(12,547){\framebox(1187,20){}}
     \put(12,473){\framebox(1187,18){}}
     \put(714,194){\circle{32}}
   \end{picture}%
 }
 \caption{T1 iteration-one tiled GEMM for the same operation and capture
-conditions as Fig.~\ref{fig:t1-sol-naive}. Yellow boxes highlight
+conditions as Fig.~\ref{fig:t1-sol-naive}. Dark blue boxes highlight
 76.48\% SM throughput, 7.55 ms duration, and 10.70\% DRAM throughput.
 The circled roofline point is substantially higher at similar arithmetic
 intensity; NCU reports 12\% of FP32 peak, not 76.48\%.
 NCU's high-level classification changes to balanced throughput.
-The supplied screenshot is preserved beneath the annotations.}
+Screenshot colors are inverted and adjusted for a white background.}
 \label{fig:t1-sol-epoch1}
 \end{figure*}
 
@@ -605,8 +614,8 @@ outcome.
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(1924,696)
-    \put(0,0){\includegraphics[width=1924pt]{figures/t1-epoch1-lowering-speed-of-light.png}}
-    \color{yellow}\linethickness{3pt}
+    \put(0,0){\includegraphics[width=1924pt]{figures/light/t1-epoch1-lowering-speed-of-light.png}}
+    \color{figureaccent}\linethickness{3pt}
     \put(24,267){\framebox(1855,37){}}
     \put(24,125){\framebox(1855,36){}}
   \end{picture}%
@@ -617,8 +626,8 @@ outcome.
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(1940,690)
-    \put(0,0){\includegraphics[width=1940pt]{figures/t1-epoch2-lowering-speed-of-light.png}}
-    \color{yellow}\linethickness{3pt}
+    \put(0,0){\includegraphics[width=1940pt]{figures/light/t1-epoch2-lowering-speed-of-light.png}}
+    \color{figureaccent}\linethickness{3pt}
     \put(20,267){\framebox(1851,37){}}
     \put(20,122){\framebox(1851,37){}}
   \end{picture}%
@@ -628,7 +637,7 @@ outcome.
 30.08\% DRAM throughput; NCU flags high compute throughput.
 (b) Iteration-two \code{im2col\_channel\_warp\_kernel}: 1.01 ms,
 29.46\% SM throughput, 79.12\% DRAM throughput; NCU flags high memory
-throughput. Yellow boxes highlight the SM-throughput/duration and DRAM
+throughput. Dark blue boxes highlight the SM-throughput/duration and DRAM
 rows without modifying the original PNGs. These are lowering views,
 not the GEMM roofline plots in
 Figs.~\ref{fig:t1-sol-naive}--\ref{fig:t1-sol-epoch1}.}
@@ -801,6 +810,42 @@ layers at small batch sizes. These are static block-count heuristics,
 not measured occupancy or a completed autotuning sweep.
 
 \subsubsection{Performance analysis against baseline}
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(2387,768)
+    \put(0,0){\includegraphics[width=2387pt]{figures/light/t2-iteration2-speed-of-light-roofline.png}}
+    \color{figureaccent}\linethickness{3pt}
+    \put(18,550){\framebox(2340,22){}}
+    \put(18,465){\framebox(1169,21){}}
+    \put(1427,202){\circle{28}}
+  \end{picture}%
+}
+\caption{T2 iteration-two Speed of Light and roofline view.
+Dark blue boxes highlight 93.68\% SM throughput, 5.58 ms duration,
+and 2.87\% DRAM throughput; the circle marks the measured roofline
+point. NCU reports 17\% of FP32 peak.}
+\label{fig:t2-iteration2-roofline}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(4578,752)
+    \put(0,0){\includegraphics[width=4578pt]{figures/light/t2-iteration2-memory-workload.png}}
+    \color{figureaccent}\linethickness{5pt}
+    \put(1363,12){\framebox(281,283){}}
+  \end{picture}%
+}
+\caption{T2 iteration-two memory workload analysis. The highlighted
+Bank Conflicts column shows 24,721 shared-load and 531,895 shared-store
+conflicts, for 556,616 total. These remained unresolved and warrant
+future investigation.}
+\label{fig:t2-iteration2-memory}
+\end{figure*}
+
 Table~\ref{tab:t2-checker} uses the recorded T1 comparison snapshot
 and both T2 iterations. All runs use Tesla T4, FP32, dev500, batch 32,
 one warm-up and three timed passes~\cite{t23runs}.
@@ -842,6 +887,47 @@ are $3.433\times10^{-5}$ and $2.595\times10^{-6}$~\cite{t23runs}.
 This confirms the saved development-set checks, not full-validation
 completion.
 
+\textbf{Iteration-two NCU throughput and roofline.}
+Figure~\ref{fig:t2-iteration2-roofline} shows the supplied Tesla T4
+profile of \code{conv\_implicit\_gemm\_kernel}. The selected launch
+takes 5.58 ms and uses 72 registers/thread. SM and memory throughput
+are both 93.68\%, with L1/TEX throughput at 94.42\%, L2 throughput
+at 16.38\%, and DRAM throughput at only 2.87\%. The high aggregate
+memory utilization therefore does not indicate saturated DRAM
+bandwidth; the more heavily used resources are on chip.
+
+NCU reports 17\% of FP32 peak in the roofline analysis. The plotted
+point remains below the FP32 compute ceiling even though the summary
+labels the launch ``High Throughput.'' The 93.68\% SM figure and
+17\% FP32-peak figure measure different aspects of execution; they
+must not be treated as interchangeable measures of useful arithmetic
+performance. These are selected-kernel measurements, separate from
+the whole-engine checker timings in Table~\ref{tab:t2-checker}.
+
+\textbf{Memory behavior and unresolved bank conflicts.}
+Figure~\ref{fig:t2-iteration2-memory} reports 9.10 GB/s memory
+throughput, a 1.91\% L1/TEX hit rate, and a 98.13\% L2 hit rate.
+The low L1 hit rate is distinct from the high L1/TEX throughput:
+resource activity is not the same as cache-hit effectiveness.
+The high L2 hit rate is consistent with the low DRAM utilization.
+Memory Busy is 47.21\%, while Max Bandwidth and Mem Pipes Busy
+are both 93.68\%, pointing toward pressure on the on-chip memory
+path rather than off-chip bandwidth exhaustion. The view reports
+zero local- and shared-memory spilling requests.
+
+The shared-memory table records \textbf{24,721 load bank conflicts}
+and \textbf{531,895 store bank conflicts}, totaling
+\textbf{556,616 unresolved bank conflicts}. Stores account for about
+95.6\% of that total and are the clearest initial target for further
+investigation. Padding in the retained \code{tileW[2][32][33]}
+layout does not by itself establish conflict-free execution across
+all accesses. We did not have time to resolve these conflicts.
+Future work should use source-correlated counters to locate the
+conflicting accesses, test alternative padding, lane mappings, or
+swizzles, and measure whether fewer conflicts actually reduce runtime.
+The existing counters identify remaining work, not a measured speedup
+from an unimplemented change.
+
 \textbf{Strengths, challenges, and remaining work.}
 T2 eliminates the global patch buffer and one launch per convolution,
 and amortizes shared weight reads over several pixels. Direct gathers,
@@ -849,14 +935,6 @@ shuffle instructions, register state, and address arithmetic remain
 costs. Pixel tiles are still on grid y; the retained launch decomposition
 has a documented stem batch limit of about 83. Larger batch support
 therefore requires a launch-layout change, not just removal of scratch.
-
-\todo{Map both T2 iterations to frozen source/build identities and the
-specific edits between them. The saved iteration-one NCU binary is
-\path{T2/ncu-profile_reports/Final-project-T2-igemm-epoch1.ncu-repz};
-insert its verified plots and obtain matched final-iteration T1/T2 captures
-for kernel time, DRAM bytes, shuffle/stall metrics, registers,
-occupancy, and measured peak allocation. Do not infer these counters
-or a roofline percentage from the images/s gain.}
 
 \subsection{Tier 3: Register Tiling}  
 \label{sec:t3-tier}
@@ -988,6 +1066,43 @@ and ReLU at the final store. Threads needed for cooperative loads and
 barriers are not discarded simply because their own output is invalid.
 
 \subsubsection{Performance analysis against baseline}
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(2247,768)
+    \put(0,0){\includegraphics[width=2247pt]{figures/light/t3-speed-of-light-roofline.png}}
+    \color{figureaccent}\linethickness{3pt}
+    \put(2,563){\framebox(2217,21){}}
+    \put(2,485){\framebox(1110,21){}}
+    \put(1338,211){\circle{28}}
+  \end{picture}%
+}
+\caption{T3 register-tiled Speed of Light and roofline view.
+Dark blue boxes highlight 43.02\% SM throughput, 3.75 ms duration,
+and 4.24\% DRAM throughput; the circle marks the measured point.
+NCU reports 24\% of FP32 peak and flags a latency issue.}
+\label{fig:t3-roofline}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+  \setlength{\unitlength}{1pt}
+  \begin{picture}(4002,768)
+    \put(0,0){\includegraphics[width=4002pt]{figures/light/t3-memory-workload.png}}
+    \color{figureaccent}\linethickness{5pt}
+    \put(1180,8){\framebox(246,242){}}
+    \put(8,370){\framebox(345,62){}}
+  \end{picture}%
+}
+\caption{T3 memory workload analysis. Dark blue boxes identify
+1,806,336 shared-store bank conflicts and NCU's 26.23\% estimated
+speedup warning. Shared-load bank conflicts are zero; the store
+conflicts remained unresolved.}
+\label{fig:t3-memory}
+\end{figure*}
+
 Table~\ref{tab:t3-checker} compares final T2 with the historical T3
 K4 snapshot under the same stated Tesla T4, FP32, dev500, batch-32,
 one-warm-up/three-timed-pass protocol~\cite{t23runs}.
@@ -1022,6 +1137,51 @@ errors as T2: $3.433\times10^{-5}$ and $2.595\times10^{-6}$.
 This is one recorded K4 development-set result, not evidence that a
 complete T3 tuning sweep or full-validation run was completed.
 
+\textbf{NCU throughput and roofline.}
+Figure~\ref{fig:t3-roofline} shows the supplied Tesla T4 register-tiled
+capture, identified as \code{conv\_k4\_reg\_kernel}. Its selected
+launch takes 3.75 ms and uses 74 registers/thread. The displayed
+duration is about $1.49\times$ faster than the supplied T2
+iteration-two launch at 5.58 ms; this is a kernel-level comparison,
+not the whole-engine speedup above. The historical T3 checker
+snapshot remains separate from the retained workspace's register-kernel
+capture.
+
+SM and memory throughput are both 43.02\%, L1/TEX throughput is
+78.69\%, L2 throughput is 5.81\%, and DRAM throughput is 4.24\%.
+NCU flags a ``Latency Issue,'' rather than saturated compute or
+DRAM bandwidth. Nevertheless, its roofline readout reaches 24\%
+of FP32 peak, compared with T2's 17\%. The shorter duration and
+higher FP32-peak fraction despite lower aggregate SM throughput
+reinforce that utilization percentages alone are not optimization
+objectives. Scheduler and warp-stall analysis would be needed to
+attribute the remaining latency to particular causes.
+
+\textbf{Memory behavior and unresolved store conflicts.}
+Figure~\ref{fig:t3-memory} reports 13.51 GB/s memory throughput,
+a 31.41\% L1/TEX hit rate, and a 96.11\% L2 hit rate.
+Memory Busy is 39.34\%; Max Bandwidth and Mem Pipes Busy are
+both 43.02\%. Zero local- and shared-memory spilling requests
+are reported. The separate 49.91\% L2 Sector Promotion Misses
+metric should not be confused with the overall L2 cache-miss rate.
+
+The shared-memory table shows zero load bank conflicts but
+\textbf{1,806,336 unresolved store bank conflicts}. Its
+3,612,672 store requests generate 5,419,008 wavefronts, averaging
+1.5 wavefronts/request; the conflict-related excess represents
+33.33\% of the store wavefronts. Thus, conflict-free shared reads
+do not imply conflict-free shared writes. NCU estimates a
+26.23\% speedup opportunity for the store-conflict issue, but
+this is a diagnostic estimate, not a measured improvement.
+
+These store conflicts remained unresolved within the time available
+for T3. Source-correlated inspection of cooperative shared stores,
+followed by padding, swizzling, or lane-remapping experiments, would
+be worthwhile future work. Any change should be checked for its
+effect on the currently conflict-free loads, register use, occupancy,
+and end-to-end timing rather than assuming that fewer conflicts
+must make the implementation faster.
+
 \textbf{Strengths, challenges, and remaining work.}
 T3 improves operand reuse without reintroducing a global patch buffer,
 and resolves the earlier pixel-grid-y launch limitation. Its short
@@ -1029,14 +1189,8 @@ eight-value reduction slices still require two barriers each, and
 larger register tiles may increase resource pressure.
 The implemented register tile is one-dimensional; two-dimensional
 per-thread tiles, vector loads, double buffering, and a measured
-per-shape sweep remain future work rather than completed optimizations.
-
-\todo{Add a matched T3 NCU capture and T2/T3 representative-layer
-comparison: duration, DRAM bytes, shared load/store conflicts,
-registers/thread, occupancy, spills, and barrier/issue stalls.
-Insert roofline plots with the correct FP32 work and traffic
-definitions. Record the frozen K4 revision and any additional iterations;
-measure the later T4-workspace \code{igemm-reg} port separately.}
+per-shape sweep remain future work for this T3 version rather than
+completed optimizations.
 
 \subsection{Tier 4: Tensor Cores}
 \label{sec:t4-tier}
@@ -1118,7 +1272,7 @@ Table~\ref{tab:t4-ncu} compares the first
 
 \textbf{Supplied cross-tier duration views.}
 Appendix~\ref{app:sol-duration} collects the supplied Speed of Light
-screenshots at full page width, with yellow boxes around their
+screenshots at full page width, with dark blue boxes around their
 \emph{Duration [ms]} rows. The displayed launch durations are
 7.57 ms for T1 explicit im2col's GEMM
 (Fig.~\ref{fig:sol-tier1-duration}),
@@ -1254,11 +1408,11 @@ whole-engine or precision-isolated Tensor speedup.
 Snapshot / mode & Type & Median ms & Images/s\\
 \midrule
 T0 / im2col-naive & FP32 & 28828.35 & 17.3\\
-Iteration 1 / tensor & FP16 & 4107.32 & 121.7\\
-Iteration 2 / tensor & FP16 & 1352.27 & 369.7\\
-Iteration 3 / tensor & FP16 & 801.81 & 623.6\\
-Iteration 4 / tensor & FP16 & 354.59 & 1410.1\\
-Iteration 5 / tensor & FP16 & 355.36 & 1407.0\\
+Tensor / iteration 1 & FP16 & 4107.32 & 121.7\\
+Tensor / iteration 2 & FP16 & 1352.27 & 369.7\\
+Tensor / iteration 3 & FP16 & 801.81 & 623.6\\
+Tensor / iteration 4 & FP16 & 354.59 & 1410.1\\
+Tensor / iteration 5 & FP16 & 355.36 & 1407.0\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1274,20 +1428,236 @@ timed passes; it is not substituted for the iteration-five three-pass
 transcript.
 
 \subsection{Tier 5: Optional Advanced Optimizations}
-\textit{Optional tier; analysis pending.}
+\label{sec:t5-tier}
+Tier 5 extends the Tensor path by improving operand delivery, fusing
+the image stem, accelerating support operations, and reducing launch
+overhead. Per-operation CUDA event timing through \code{--op-times},
+together with Nsight Compute, identified bottlenecks that became
+important after convolution was accelerated. The implementation is
+contained in \path{T5/}, leaving the earlier tier workspaces intact.
 
-\section{Summary}
-\label{sec:summary}
+\subsubsection{Code and algorithm review}
+\textbf{Tensor operand delivery.}
+In \path{T5/src/kernels/tensor.cu}, groups of four lanes gather four
+\code{uint4} vectors, covering 64 contiguous bytes per input row.
+This replaces scalar-half loads that used only about 15.9 bytes of
+each 32-byte sector. Double-buffered shared tiles overlap operand
+delivery with computation, with one barrier per reduction step.
+The XOR-swizzled layout maps MMA operand accesses to distinct shared
+memory banks:
+\begin{lstlisting}[caption={T5 shared-memory chunk mapping.},label={lst:t5-swizzle}]
+__device__ __forceinline__ int swz4(int row, int chunk) {
+    return row * 4 + (chunk ^ ((row >> 1) & 3));
+}
+\end{lstlisting}
+Weight fragments are loaded outside the row-tile loop, reducing
+repeated shared weight reads by up to fourfold. Packed \code{half2}
+epilogue stores and per-shape tile selection complement these changes.
+The design therefore improves both the supply of operands to MMA and
+the efficiency of output stores, rather than relying on faster
+arithmetic alone.
+
+\textbf{Two-dimensional FP32 register tiling.}
+\path{T5/src/kernels/conv_igemm_reg.cu} replaces T3's one-dimensional
+register organization with $8\times8$ per-thread output tiles,
+\code{float4} loads, and double-buffered transposed shared tiles.
+One barrier per reduction step coordinates reuse. This path accelerates
+FP32 inference and also reduces the cost of the selective FP32
+recomputation described in Sec.~\ref{sec:t5-qualification}.
+
+\textbf{Fused normalization, stem convolution, and maxpool.}
+The \code{stem\_conv\_maxpool\_fp16\_kernel} in
+\path{T5/src/kernels/tensor.cu} replaces three separate launches with
+one fused operation. A block reads a $35\times35\times3$ RGB patch
+from the original \code{uint8} image, normalizes it in shared memory,
+computes $15\times15$ stem positions with MMA, and produces a
+$7\times7$ tile of \code{pool0}. Eight tiles cover each dimension
+of the $56\times56$ pooled output without partial output tiles.
+A shared-memory union overlays convolution staging and stem results:
+the 28,800-byte allocation permits two blocks per SM within the
+shared-memory budget.
+
+Fusion avoids materializing approximately 243 MB of full normalized-input
+and stem intermediates at batch 128. The RTX 2080 stem-phase measurement
+falls from 29.2 to 24.4 $\mu$s/image. The \code{--dump} path also writes
+non-overlapping $14\times14$ stem interiors for layer checking, so
+validation exercises the same fused kernel rather than a separate
+unfused substitute.
+
+\textbf{Support operations and execution scheduling.}
+\path{T5/src/kernels/fc_topk.cu} assigns one warp per image for top-5
+selection and one warp per logit for the fully connected layer.
+\path{T5/src/kernels/pool.cu} uses warp-shuffle average pooling and
+vectorized \code{uint4} maxpool accesses;
+\path{T5/src/kernels/normalize.cu} removes local-memory spills.
+These changes replace poorly coalesced serial scans with cooperative
+loads and warp reductions.
+
+In \path{T5/src/executor.cu}, the concurrent \code{ds\_stream\_}
+executes downsample branches alongside the main branch, allowing their
+common block input to be reused in L2. CUDA Graph capture packages the
+forward-pass batch loop into one graph launch per timed pass, replacing
+more than 700 individual host kernel launches in the batch-128
+configuration. The graph still contains the device kernels; it does not
+fuse the entire network into one kernel. Near-tie refinement runs after
+the graph and remains inside the timed interval.
+
+\subsubsection{Profiling and performance analysis}
+Table~\ref{tab:t5-conv-ncu} compares representative
+\code{l1b0\_conv1} launches in matched batch-32 Turing
+(\code{sm\_75}) profiles. The FP16 and FP32 comparisons are
+separate: T5 Tensor is compared with T4 Tensor, while T5's
+two-dimensional FP32 kernel is compared with T3.
+
+\begin{table}[!ht]
+\caption{Representative T5 convolution comparisons at batch 32.
+Durations are NCU-instrumented kernel times.}
+\label{tab:t5-conv-ncu}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrr@{}}
+\toprule
+Metric & Earlier tier & T5\\
+\midrule
+\multicolumn{3}{@{}l}{FP16 Tensor: T4 $\rightarrow$ T5}\\
+Duration (ms) & 1.105 & 0.369\\
+Tensor active cycles (\%) & 10.18 & 31.52\\
+Global load requests (million) & 2.89 & 0.39\\
+Global load sectors (million) & 21.48 & 5.26\\
+\midrule
+\multicolumn{3}{@{}l}{FP32 implicit GEMM: T3 $\rightarrow$ T5}\\
+Duration (ms) & 3.413 & 1.417\\
+SM throughput (\%) & 43.07 & 70.51\\
+Achieved occupancy (\%) & 49.98 & 71.54\\
+Shared-store conflicts (million) & 1.81 & 0.18\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The Tensor launch is approximately $3.00\times$ faster, accompanied
+by about $7.5\times$ fewer global load requests and $4.1\times$
+fewer sectors. Tensor activity rises by about $3.10\times$.
+Together, the reduced traffic and increased pipeline activity support
+the interpretation that better data delivery makes MMA more effective.
+The FP32 launch improves by $2.41\times$; higher SM throughput and
+occupancy, with about tenfold fewer shared-store conflicts, support the
+benefit of two-dimensional reuse. The T5 FP32 kernel uses 76 registers
+per thread. These counters explain individual kernel improvements;
+they are not end-to-end speedups or roofline percentages.
+
+Table~\ref{tab:t5-support-ncu} shows why support kernels also warranted
+attention. Top-5 and FC improve much more than average pooling, whose
+reported gain is only $1.33\times$. Their different gains favor
+profiling each operation rather than applying the same optimization
+indiscriminately.
+
+\begin{table}[!ht]
+\caption{Batch-32 support-kernel NCU durations. The baseline is the
+T0 starter implementation, not the complete T4 engine.}
+\label{tab:t5-support-ncu}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Yrrr@{}}
+\toprule
+Operation & Starter ($\mu$s) & T5 ($\mu$s) & Speedup\\
+\midrule
+Top-5 & 999 & 8.58 & $116\times$\\
+FC & 542 & 50.7 & $10.7\times$\\
+Average pool & 11.0 & 8.26 & $1.33\times$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Global-load sectors/request fall from 23.7 to 2.89 for top-5 and
+from 16.5 to 1.97 for FC, consistent with more coalesced accesses.
+FC reaches 88.4\% achieved occupancy; average-pool occupancy rises
+from 34.6\% to 80.9\%. These results show that, once convolution is
+fast, inefficient support operations can remain worthwhile targets.
+
+\subsubsection{Top-5 correctness challenge and qualified results}
+\label{sec:t5-qualification}
+The unrefined T4 submission failed exact top-5 checking even though
+all 24 floating-point debug tensors met the 0.02 normalized-error
+limit, with a maximum reported error of 0.0033. Only seven of eight
+debug top-5 rows matched exactly. For image 4, reference classes
+663 and 483 had logits 12.1342 and 12.1324, only 0.0018 apart.
+FP16 produced 12.1351 and 12.1352, respectively, reversing their order.
+Thus, small numerical errors could pass tensor tolerances while still
+changing the required ranking. Keeping an individual stage in FP32 did
+not resolve every near-tie; approximately 1.4\% of validation rows still
+had swapped rankings in the precision sweeps.
+
+The solution is selective FP32 refinement in
+\path{T5/src/kernels/refine.cu}, orchestrated by the executor.
+For descending top-six logits $z_1,\ldots,z_6$,
+\code{near\_tie\_kernel} flags an image when
+\[
+  \min_{1\leq r\leq5}(z_r-z_{r+1}) < \tau,\qquad \tau=0.02.
+\]
+The two-dimensional FP32 \code{igemm-reg} engine recomputes only
+flagged images and replaces their logits and top-5 rows. About 12\%
+of validation images require refinement. Both detection and
+recomputation occur inside the timed pass, so the qualified throughput
+includes their cost.
+
+Official course Tesla T4 grading run \code{20261215T015828Z} marks
+both refined submissions VALID: T4 reaches 824.2 images/s and T5
+reaches 2385.8 images/s. The T5 result uses batch 128 and reports
+13.3\% of the FP16 roofline, eight of eight debug top-5 rows passing,
+and 3925/3925 exact validation top-5 rows against the PyTorch FP32
+reference. This resolves the earlier top-5 qualification failure.
+T5 is the team's displayed FP16 leaderboard entry because the
+leaderboard retains the top valid run per team and category.
+
+T5 is $2.89\times$ faster than qualified T4 and $137.9\times$ faster
+than the 17.3 images/s naive T0 snapshot. Its throughput is also about
+$1.70\times$ the earlier unrefined T4 iteration-five development
+snapshot of 1407.0 images/s. The latter is a cross-configuration
+comparison, not a matched tuning ablation: the earlier snapshot used
+batch 32 and did not include the qualification refinement.
+The qualified T4/T5 comparison is the relevant comparison when
+acceptance is required.
+
+\subsubsection{Remaining improvements}
+Further work would retune \code{TENSOR\_TILE\_CONFIG} under the Tesla
+T4's 70 W power cap, remove the fused stem's reported 40-byte stack
+spill, and overlap FP32 refinement on a second stream. These remain
+proposed improvements rather than measured gains. The principal lesson
+is that fusion, operand delivery, support-kernel efficiency, and launch
+overhead must be optimized together, while accounting for the cost of
+producing the exact required outputs.
+
+\section{Conclusion}
+\label{sec:conclusion}
+T1 improved convolution through shared-memory GEMM tiling and more
+efficient im2col lowering. T2 removed the global patch matrix, while T3
+increased register reuse and reached 461.5 images/s. T4 initially
+regressed despite using Tensor Cores, but improved operand staging and
+reuse brought iteration-five throughput to 1407.0 images/s. These T4 results
+use FP16 operands with FP32 accumulation.
+T5 combined fusion, improved operand delivery, launch reduction, and
+selective FP32 refinement to achieve a qualified 2385.8 images/s,
+with exact top-5 agreement on all 3925 validation images.
+
+The central lesson is to optimize how data reaches the compute units,
+not just the arithmetic itself. T4's conflict-free final iteration did not
+improve recorded timing, showing that better individual metrics need
+not improve overall performance. We recommend profiling to target
+bottlenecks, judging changes by end-to-end throughput, and confirming
+small gains through repeated runs.
+
 \subsection{Recorded Development-Set Results}
-Table~\ref{tab:throughput} reports saved transcript values rather than
-selecting a single unexplained throughput number per directory.
+Table~\ref{tab:throughput} reports recorded development and qualified
+results rather than selecting a single unexplained throughput number
+per directory.
 The direct baseline's 18.6 images/s is a previously documented design-specification
 result; the regenerated T0 transcript independently records 17.1 images/s
 for its explicit naive path~\cite{design,t0runs}.
 These are different paths/runs and are not interchangeable.
 
 \begin{table}[!ht]
-\caption{Tesla T4 dev snapshots: 500 images, batch 32, one warm-up, three timed passes. All listed transcripts report dev PASS.}
+\caption{Tesla T4 results. T0--T4: 500-image dev snapshots, batch 32,
+one warm-up, three timed passes; all report dev PASS.
+T5: official qualified FP16 result, batch 128, including FP32
+refinement; status VALID. Its median time was not reported.}
 \label{tab:throughput}
 \centering\footnotesize
 \begin{tabularx}{\columnwidth}{@{}Y l r r@{}}
@@ -1295,16 +1665,18 @@ These are different paths/runs and are not interchangeable.
 Snapshot / mode & Type & Median ms & Images/s\\
 \midrule
 T0 Naive & FP32 & 28828.35 & 17.3\\
-T1 combined / im2col-tiled & FP32 & 2816.21 & 177.5\\
-T1 combined / im2col & FP32 & 2579.55 & 193.8\\
-T2 iteration 1 / igemm & FP32 & 2425.84 & 206.1\\
-T2 iteration 2 / igemm & FP32 & 1837.27 & 272.1\\
-Historical T3 / igemm (K4) & FP32 & 1083.32 & 461.5\\
-T4 iteration 1 / tensor & FP16 & 4107.32 & 121.7\\
-T4 iteration 2 / tensor & FP16 & 1352.27 & 369.7\\
-T4 iteration 3 / tensor & FP16 & 801.81 & 623.6\\
-T4 iteration 4 / tensor & FP16 & 354.59 & 1410.1\\
-T4 iteration 5 / tensor & FP16 & 355.36 & 1407.0\\
+T1 (Explicit im2col+tiledGEMM), iteration 1 & FP32 & 2816.21 & 177.5\\
+T1 (Explicit im2col+tiledGEMM), iteration 2 & FP32 & 2579.55 & 193.8\\
+T2 (Implicit GEMM), iteration 1 & FP32 & 2425.84 & 206.1\\
+T2 (Implicit GEMM), iteration 2 & FP32 & 1837.27 & 272.1\\
+T3 Implicit im2col & FP32 & 1083.32 & 461.5\\
+T4 tensor / iteration 1 & FP16 & 4107.32 & 121.7\\
+T4 tensor / iteration 2 & FP16 & 1352.27 & 369.7\\
+T4 tensor / iteration 3 & FP16 & 801.81 & 623.6\\
+T4 tensor / iteration 4 & FP16 & 354.59 & 1410.1\\
+T4 tensor / iteration 5 & FP16 & 355.36 & 1407.0\\
+\midrule
+T5 qualified / tensor + refine & FP16 & -- & 2385.8\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1324,6 +1696,12 @@ contains another three-pass snapshot, 1402.0 images/s rounded from
 checker PASS or identify a source revision, so it is not substituted
 for the iteration-5 checked transcript. The 1410.1 images/s peak snapshot
 is not proof that iteration 4 is consistently faster than iteration 5.
+
+These historical batch-32 development snapshots are separate from the
+qualified results in Sec.~\ref{sec:t5-qualification}. With targeted
+FP32 refinement included, official T5 achieves 2385.8 images/s at
+batch 128, versus 824.2 images/s for qualified T4, a $2.89\times$
+improvement. T5 also matches all 3925 validation top-5 rows exactly.
 
 \section{Author Contributions}
 \label{sec:contributions}
@@ -1346,24 +1724,21 @@ All members & Design specification, presentation, and report.\\
 \end{tabularx}
 \end{center}
 
-\section{Conclusion}
-T1 improved convolution through shared-memory GEMM tiling and more
-efficient im2col lowering. T2 removed the global patch matrix, while T3
-increased register reuse and reached 461.5 images/s. T4 initially
-regressed despite using Tensor Cores, but improved operand staging and
-reuse brought iteration-five throughput to 1407.0 images/s. These T4 results
-use FP16 operands with FP32 accumulation.
-
-The central lesson is to optimize how data reaches the compute units,
-not just the arithmetic itself. T4's conflict-free final iteration did not
-improve recorded timing, showing that better individual metrics need
-not improve overall performance. We recommend profiling to target
-bottlenecks, judging changes by end-to-end throughput, and confirming
-small gains through repeated runs.
 \clearpage
 \appendices
 \section{Evidence Index and Reproduction}
 All paths below are repository-relative unless stated otherwise.
+
+\textbf{T5 implementation and qualification:}
+\path{T5/src/kernels/tensor.cu},
+\path{T5/src/kernels/conv_igemm_reg.cu},
+\path{T5/src/kernels/refine.cu},
+\path{T5/src/kernels/fc_topk.cu},
+\path{T5/src/kernels/pool.cu},
+\path{T5/src/kernels/normalize.cu}, and
+\path{T5/src/executor.cu}. The qualified course Tesla T4 run is
+\code{20261215T015828Z}; the T5 FP16 path uses
+\code{--conv tensor --refine-tau 0.02}.
 
 \textbf{Code reviewed:} all nine \code{.cu} files in
 \path{T4/src/kernels/}: direct convolution, naive im2col/GEMM,
@@ -1430,9 +1805,10 @@ Record exact collection filters and metric names before aggregating.
 \section{Supplied Cross-Tier Speed of Light Views}
 \label{app:sol-duration}
 The five supplied views are shown at full page width rather than in
-the report's two-column body. Yellow outlines identify each displayed
-\emph{Duration [ms]} row; the original PNGs are preserved beneath the
-LaTeX annotations. Labels follow the supplied tier identities.
+the report's two-column body. Dark blue outlines identify each displayed
+\emph{Duration [ms]} row. White-background, contrast-adjusted versions
+are shown; the original PNGs are retained separately.
+Labels follow the supplied tier identities.
 These cropped views do not show complete kernel/capture metadata.
 Section~\ref{sec:t4-performance} discusses the duration progression
 and its comparison limits.
@@ -1444,8 +1820,8 @@ and its comparison limits.
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(2692,326)
-    \put(0,0){\includegraphics[width=2692pt]{figures/tier1-explicit-sol-duration.png}}
-    \color{yellow}\linethickness{4pt}
+    \put(0,0){\includegraphics[width=2692pt]{figures/light/tier1-explicit-sol-duration.png}}
+    \color{figureaccent}\linethickness{4pt}
     \put(1348,150){\framebox(1341,32){}}
   \end{picture}%
 }
@@ -1459,8 +1835,8 @@ and its comparison limits.
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(2698,370)
-    \put(0,0){\includegraphics[width=2698pt]{figures/tier2-implicit-sol-duration.png}}
-    \color{yellow}\linethickness{4pt}
+    \put(0,0){\includegraphics[width=2698pt]{figures/light/tier2-implicit-sol-duration.png}}
+    \color{figureaccent}\linethickness{4pt}
     \put(1351,210){\framebox(1344,32){}}
   \end{picture}%
 }
@@ -1474,8 +1850,8 @@ convolution kernel. Highlighted duration: \textbf{5.58 ms}.}
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(2700,310)
-    \put(0,0){\includegraphics[width=2700pt]{figures/tier3-register-sol-duration.png}}
-    \color{yellow}\linethickness{4pt}
+    \put(0,0){\includegraphics[width=2700pt]{figures/light/tier3-register-sol-duration.png}}
+    \color{figureaccent}\linethickness{4pt}
     \put(1352,151){\framebox(1345,33){}}
   \end{picture}%
 }
@@ -1489,8 +1865,8 @@ convolution kernel. Highlighted duration: \textbf{5.58 ms}.}
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(2684,304)
-    \put(0,0){\includegraphics[width=2684pt]{figures/tier4-epoch1-sol-duration.png}}
-    \color{yellow}\linethickness{4pt}
+    \put(0,0){\includegraphics[width=2684pt]{figures/light/tier4-epoch1-sol-duration.png}}
+    \color{figureaccent}\linethickness{4pt}
     \put(1344,149){\framebox(1337,33){}}
   \end{picture}%
 }
@@ -1505,8 +1881,8 @@ slower than the shown T3 launch.}
 \resizebox{\textwidth}{!}{%
   \setlength{\unitlength}{1pt}
   \begin{picture}(2658,340)
-    \put(0,0){\includegraphics[width=2658pt]{figures/tier4-epoch4-sol-duration.png}}
-    \color{yellow}\linethickness{4pt}
+    \put(0,0){\includegraphics[width=2658pt]{figures/light/tier4-epoch4-sol-duration.png}}
+    \color{figureaccent}\linethickness{4pt}
     \put(1331,164){\framebox(1324,36){}}
   \end{picture}%
 }

@@ -408,6 +408,36 @@
     dd { margin: 0; text-align: right; font-weight: 750; }
     .validation { margin-top: 28px; }
     .validation p { font-size: 18px; margin-top: 18px; color: var(--cp-text); }
+    .dense-slide > h2 { margin: 14px 0 16px; }
+    .mini-grid { display: grid; gap: 16px; }
+    .mini-grid.two { grid-template-columns: repeat(2, 1fr); }
+    .mini-card { border: 1px solid var(--cp-border); border-radius: 14px; padding: 14px 18px; background: var(--cp-bg-elevated); }
+    .mini-card h3 { font-size: 18.5px; margin: 8px 0 6px; }
+    .mini-card p { font-size: 14.5px; line-height: 1.38; color: var(--cp-text-muted); }
+    .mini-card ul { margin: 6px 0 0; padding-left: 18px; font-size: 14.5px; line-height: 1.4; color: var(--cp-text-muted); }
+    .mini-card li + li { margin-top: 4px; }
+    .mini-card strong.accent { color: var(--cp-accent); }
+    .metric-dl { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; margin: 10px 0 0; font-size: 15.5px; }
+    .metric-dl dt { color: var(--cp-text-muted); }
+    .metric-dl dd { margin: 0; text-align: right; font-weight: 750; color: var(--cp-text); }
+    .metric-dl dd.accent { color: var(--cp-accent); }
+    .strip-table { margin-top: 14px; padding: 6px 14px; }
+    .strip-table table { border-spacing: 0; font-size: 15px; line-height: 1.22; }
+    .strip-table th, .strip-table td { padding: 4px 10px; }
+    .strip-table th:first-child, .strip-table td:first-child { font-size: 15px; width: 31%; }
+    .strip-table tbody tr + tr td { border-top: 1px solid var(--cp-border); }
+    .strip-table td:last-child { color: var(--cp-accent); font-weight: 750; }
+    .t5-pillars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .t5-pillars-bottom { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 16px; }
+    .challenge-quote { margin-top: 8px; padding: 9px 12px; border-left: 3px solid var(--cp-accent); border-radius: 6px; background: var(--cp-surface-soft); font-family: Consolas, "Courier New", Courier, monospace; font-size: 13px; line-height: 1.38; color: var(--cp-text); white-space: pre; }
+    .overview-dense .results-table { padding: 6px 12px; }
+    .overview-dense .results-table table { font-size: 15.5px; }
+    .overview-dense .results-table th, .overview-dense .results-table td { padding: 3px 12px; }
+    .overview-dense .results-table th:first-child, .overview-dense .results-table td:first-child { font-size: 15.5px; }
+    .t5-summary .stat { padding: 18px 22px; }
+    .t5-summary .validation { margin-top: 18px; }
+    .t5-summary .validation .card { padding: 18px 22px; }
+    .t5-summary .validation p { margin-top: 10px; font-size: 16px; line-height: 1.4; }
     .cover, .closing { background: linear-gradient(110deg,var(--cp-cover-start) 70%,var(--cp-cover-end) 70%); color: var(--cp-cover-text); }
     .closing-message { position: absolute; top: 50%; left: 56px; right: 56px; transform: translateY(-50%); text-align: center; }
     .closing-message h2 { margin: 0; font-size: 88px; line-height: 1.1; letter-spacing: -2px; }
@@ -465,7 +495,7 @@
         <aside class="notes" hidden>Acknowledge each teammate's contributions to the project and introduce the sections they will present: Julian Soh, T1 and T4; Jasmine Soh, T2; Colin Rocks, T3 and T5. These presentation assignments were specified by the team.</aside>
       </section>
 
-      <section class="slide" data-tier="overview" data-source="Report p. 12, Table X / Tesla T4 / dev500 / batch 32 / 1 warm-up + 3 passes" hidden>
+      <section class="slide dense-slide overview-dense" data-tier="overview" data-source="Report p. 12, Table X / Tesla T4 (T0-T4 dev500 &amp; course grader run 20261215T015828Z)" hidden>
         <p class="eyebrow">Final Result</p><h2>Performance progression across tiers</h2>
         <div class="card results-table"><table aria-label="Table X: recorded development-set results and speedup relative to T0 Naive">
           <thead><tr><th scope="col">Snapshot / mode</th><th scope="col">Type</th><th scope="col">Median ms</th><th scope="col">Images/s</th><th scope="col">Speedup vs T0</th></tr></thead>
@@ -480,12 +510,13 @@
             <tr><td>T4 iteration 2 / tensor</td><td>FP16</td><td>1,352.27</td><td>369.7</td><td>21.32x</td></tr>
             <tr><td>T4 iteration 3 / tensor</td><td>FP16</td><td>801.81</td><td>623.6</td><td>35.95x</td></tr>
             <tr><td>T4 iteration 4 / tensor</td><td>FP16</td><td>354.59</td><td>1,410.1</td><td>81.30x</td></tr>
-            <tr class="highlight"><td>T4 iteration 5 / tensor</td><td>FP16</td><td>355.36</td><td>1,407.0</td><td>81.12x</td></tr>
-            <tr><td>T5 (placeholder)</td><td>TBD</td><td>TBD</td><td>TBD</td><td>TBD</td></tr>
+            <tr><td>T4 iteration 5 / tensor (dev only; failed layer check)</td><td>FP16</td><td>355.36</td><td>1,407.0</td><td>81.12x</td></tr>
+            <tr><td>T4 qualified / tensor + refine (course T4 grader)</td><td>FP16</td><td>&mdash;</td><td>824.2</td><td>47.6x</td></tr>
+            <tr class="highlight"><td>T5 qualified / tensor + refine (course T4 grader)</td><td>FP16</td><td>&mdash;</td><td>2,385.8</td><td>137.9x</td></tr>
           </tbody>
         </table></div>
-        <div class="takeaway"><strong>Speedup</strong><p>T4 reaches ~81x vs T0 Naive.</p></div>
-        <aside class="notes" hidden>Source: Final_Report/ResNet18_Final_Report.pdf, p. 12, Table X. The first data row (Regenerated T0 / historical im2col, 29,223.04 ms, 17.1 images/s) is omitted by request. T1 combined / im2col-naive is renamed T0 Naive; it remains the explicit-im2col FP32 baseline, not the separate direct-convolution result. All retained source timing and throughput values are unchanged. The added speedup column is 28,828.35 ms divided by each row's median, rounded to two decimals. Every listed transcript reports dev PASS on Tesla T4, 500 images, batch 32, one warm-up, three timed passes. FP16 speedups include path and precision changes and do not isolate Tensor instructions. These are recorded snapshots, not controlled frozen-code ablations. The 0.22% I4/I5 time difference does not establish a stable ranking; strict FP16 layer qualification remains unresolved. T2/T3 detailed tier slides remain placeholders.</aside>
+        <div class="takeaway"><strong>Official T4 leaderboard</strong><p>Qualified T5 reaches 2,385.8 img/s on the course Tesla T4 — 137.9x vs T0 Naive and 2.89x vs valid T4.</p></div>
+        <aside class="notes" hidden>Source: Final_Report/ResNet18_Final_Report.pdf, p. 12, Table X (T0-T4 dev500 snapshots on Tesla T4, batch 32, 1 warm-up + 3 passes) plus the official course grader summary run 20261215T015828Z on the course Tesla T4 (g4dn.xlarge, sm_75). Both qualified FP16 submissions were graded VALID (0 invalid, 0 errors): Team-8_T4_20261210T064123Z.zip (batch 32, --refine-tau 0.03) scored 824.2 images/s (47.6x vs T0 Naive 17.3 images/s), and Team-8_T5_20261210T064017Z.zip (batch 128, --refine-tau 0.02) scored 2,385.8 images/s (137.9x vs T0 Naive, 2.89x vs valid T4, and 1.70x faster than T4 iteration 5 unrefined 1,407.0 images/s even with FP32 near-tie refinement included). Because the leaderboard displays only a team's best valid entry per category, T5 is Team 8's displayed FP16 entry.</aside>
       </section>
 
       <section class="slide" data-tier="T1" data-source="Report pp. 2-5, 10; Section 2.1, Table III" hidden>
@@ -1275,15 +1306,190 @@ The FP32 naive explicit baseline takes 28828.35 ms. Its ratio to I5 is 81.12x, c
 Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consistency and finite logits; label errors are 19.20%/3.20%. Absolute max/mean logit errors are 0.03382/0.002545, not normalized per-layer error gates. The strict normalized FP16 layer limit of 0.02 still fails due to accumulated precision drift. FP32 accumulation cannot reverse FP16 input/intermediate rounding. Full 3925-image validation, final qualification and acceptance are not established. Resolve the layer drift, freeze the code and repeat full validation before claiming qualification.</aside>
       </section>
 
-      <section class="slide" data-tier="T5" data-source="Intentionally reserved; no results asserted." hidden>
-        <p class="eyebrow">T5 / placeholder</p><h2>Optional fusion and tuning</h2>
-        <div class="placeholder"><div class="tier-block"><strong>T5</strong><span>CONTENT PENDING</span></div><div class="reserved">
-          <div class="card"><span class="pill">01</span>Candidate: stem convolution + maxpool fusion</div>
-          <div class="card"><span class="pill">02</span>Candidate: shared reads / warp reductions / tuning</div>
-          <div class="card"><span class="pill">03</span>Results and validation: not yet documented</div>
-        </div></div>
-        <div class="takeaway"><strong>Reserved</strong><p>Add only verified design, measurements, and the tier-specific takeaway.</p></div>
-        <aside class="notes" hidden>User-requested placeholder. T5 is optional; no documented results or iteration count. Planned ideas include stemconv/maxpool fusion, shared downsample reads, warp-shuffle pooling/top5, launch reduction and per-shape tuning. Existing convolution epilogues and coordinate shuffles do not establish completed T5 work.</aside>
+      <section class="slide dense-slide" data-tier="T5" data-source="T5/src/kernels/ / T5/src/executor.cu" hidden>
+        <p class="eyebrow">T5 / 1 of 6 — Colin Rocks</p><h2>Tier 5: fusion, tuning &amp; launch reduction</h2>
+        <div class="t5-pillars">
+          <div class="mini-card">
+            <span class="pill">1 / TENSOR DELIVERY</span>
+            <h3>Swizzled, double-buffered MMA</h3>
+            <p>64-byte <code>uint4</code> gathers, XOR-swizzled SMEM, hoisted B fragments, <code>half2</code> stores, per-shape tiles.</p>
+          </div>
+          <div class="mini-card">
+            <span class="pill">2 / 2-D FP32 IGEMM</span>
+            <h3>8&times;8 register tiles + float4</h3>
+            <p>Double-buffered transposed SMEM (1 barrier/step); speeds up FP32 and near-tie refinement.</p>
+          </div>
+          <div class="mini-card">
+            <span class="pill">3 / FUSED STEM</span>
+            <h3>Normalize + conv1 + maxpool</h3>
+            <p>One kernel stages a <code>35&times;35&times;3</code> RGB patch from <code>uint8</code>, runs MMA in a SMEM union, and outputs <code>pool0</code>.</p>
+          </div>
+        </div>
+        <div class="t5-pillars-bottom">
+          <div class="mini-card">
+            <span class="pill">4 / WARP-SHUFFLE SUPPORT OPS</span>
+            <h3>Fix small kernels once conv is fast</h3>
+            <p>1-warp/img <code>topk</code>, 1-warp/logit <code>fc</code>, warp-shuffle <code>avgpool</code>, <code>uint4</code> <code>maxpool</code>, spill-free <code>normalize</code>.</p>
+          </div>
+          <div class="mini-card">
+            <span class="pill">5 / OVERLAP &amp; CUDA GRAPHS</span>
+            <h3>Shared downsample reads + 1 launch</h3>
+            <p>Concurrent <code>ds_stream_</code> shares block inputs in L2; CUDA Graph replaces 700+ launches with 1 at batch 128.</p>
+          </div>
+        </div>
+        <div class="takeaway"><strong>Strategy</strong><p>Use per-op CUDA event timing and Nsight Compute to attack every remaining bottleneck.</p></div>
+        <aside class="notes" hidden>Tier 5 covers all five stretch-tier targets inside T5/ while keeping T1-T4 intact. Per-op event timing (--op-times) showed where time went after T4: Tensor data delivery, FP32 refinement, the C=3 stem + maxpool, and starter support kernels.</aside>
+      </section>
+
+      <section class="slide dense-slide" data-tier="T5" data-source="T4/src/kernels/tensor.cu -&gt; T5/src/kernels/tensor.cu" hidden>
+        <p class="eyebrow">T5 / 2 of 6 — Colin Rocks</p><h2>Code diff: Tensor gather &amp; MMA (T4 &rarr; T5)</h2>
+        <div class="code-panels">
+          <div class="card code-panel">
+            <h3>BEFORE / T4/src/kernels/tensor.cu<span>Scalar half loads (15.9/32 B/sector) + repeated w_tile reads</span></h3>
+            <code class="code-block" aria-label="Before: T4 scalar half gather and repeated w_tile loads">
+              <span class="code-line comment" data-line="235">    // Scalar half loads per lane -&gt; half-utilized 32B sectors</span>
+              <span class="code-line highlight" data-line="236">    value0 = in[input_index];  value1 = in[input_index + 1];</span>
+              <span class="code-line" data-line="239">    a_tile[i] = __halves2half2(value0, value1);</span>
+              <span class="code-omission">    ...</span>
+              <span class="code-line comment" data-line="316">    // Reloads w_tile inside rt loop (up to 4x redundant SMEM reads); 2 barriers/step</span>
+              <span class="code-line highlight" data-line="321">    b = pack_half2(w_tile[(kk / 8 * BN + channel) * 4 + pair / 2]);</span>
+              <span class="code-line" data-line="328">    asm volatile("mma.sync.aligned.m16n8k8..." : ... : "r"(a0), "r"(a1), "r"(b));</span>
+            </code>
+          </div>
+          <div class="card code-panel">
+            <h3>AFTER / T5/src/kernels/tensor.cu<span>64B coalesced uint4 gather + XOR swz4 + hoisted b_frag</span></h3>
+            <code class="code-block" aria-label="After: T5 coalesced uint4 gather, XOR swz4, and hoisted b_frag">
+              <span class="code-line comment" data-line="131">    // XOR swizzle: 8 MMA rows x 4 lanes hit 32 distinct SMEM banks (0 load conflicts)</span>
+              <span class="code-line highlight" data-line="133">    int swz4(int row, int chunk) { return row * 4 + (chunk ^ ((row &gt;&gt; 1) &amp; 3)); }</span>
+              <span class="code-line comment" data-line="244">    // 4 lanes load 4 x uint4 = 64 contiguous bytes of one row (double-buffered, 1 barrier/step)</span>
+              <span class="code-line highlight" data-line="245">    const int row = v &gt;&gt; 2;  const int chunk = v &amp; 3;</span>
+              <span class="code-line highlight" data-line="250">    ra[i] = *reinterpret_cast&lt;const uint4*&gt;(in + input_batch[row] + ... + ch0 + chunk * 8);</span>
+              <span class="code-line comment" data-line="211">    // Hoist B fragment loads out of rt loop (4x fewer SMEM W reads) + half2 epilogue stores</span>
+              <span class="code-line highlight" data-line="212">    uint32_t b_frag[col_tiles];</span>
+              <span class="code-line highlight" data-line="216">    for (int ct=0; ct&lt;col_tiles; ++ct) b_frag[ct] = pack_half2(w_h2[swz4(channel, chunk)*4 + pair_idx]);</span>
+            </code>
+          </div>
+        </div>
+        <div class="takeaway"><strong>Impact</strong><p>l1b0_conv1 drops 3.00x (1.105 &rarr; 0.369 ms); global load requests fall 7.5x; Tensor active cycles jump 10.2% &rarr; 31.5%.</p></div>
+        <aside class="notes" hidden>T4 NCU flagged 15.9/32 B/sector global loads, 8/32 B/sector scalar epilogue stores, and 7.8-cycle L1TEX scoreboard stalls. T5 fixes all three: 4 lanes read 64 contiguous bytes per row via uint4, XOR swz4 eliminates MMA bank conflicts, double-buffering hides load latency with 1 barrier per K step, and hoisting b_frag cuts SMEM weight reads up to 4x.</aside>
+      </section>
+
+      <section class="slide dense-slide" data-tier="T5" data-source="T4/src/executor.cu -&gt; T5/src/kernels/tensor.cu" hidden>
+        <p class="eyebrow">T5 / 3 of 6 — Colin Rocks</p><h2>Code diff: unfused stem &rarr; fused SMEM union</h2>
+        <div class="code-panels">
+          <div class="card code-panel">
+            <h3>BEFORE / T4/src/executor.cu<span>3 launches round-trip 243 MB of input + stem through DRAM (B=128)</span></h3>
+            <code class="code-block" aria-label="Before: three separate stem launches">
+              <span class="code-line comment" data-line="182">    // Separate kernels write full FP16 input (38 MB) and stem (205 MB) to global memory</span>
+              <span class="code-line highlight" data-line="185">    case OpType::Normalize: launch_normalize&lt;T&gt;(img, tensor_ptr("input", b0), Bc, ...); break;</span>
+              <span class="code-line highlight" data-line="203">    case OpType::Conv:      launch_conv_tensor&lt;T&gt;(p, in, w, bias, skip, out /* stem */); break;</span>
+              <span class="code-line highlight" data-line="209">    case OpType::MaxPool:   launch_maxpool&lt;T&gt;(p, tensor_ptr("stem", b0), tensor_ptr("pool0", b0)); break;</span>
+            </code>
+          </div>
+          <div class="card code-panel tiled-code-panel">
+            <h3>AFTER / T5/src/kernels/tensor.cu<span>Single kernel: uint8 &rarr; SMEM patch &rarr; MMA &rarr; SMEM union &rarr; pool0</span></h3>
+            <code class="code-block" aria-label="After: fused stem and maxpool shared memory union">
+              <span class="code-line comment" data-line="497">    // Reuse 28.8 KB SMEM across phases (2 CTAs/SM); zero global input/stem traffic</span>
+              <span class="code-line highlight" data-line="498">    union Shared {</span>
+              <span class="code-line" data-line="500">        struct { uint4 a_tile[BM * 4]; uint4 w_tile[BN * 4];</span>
+              <span class="code-line highlight" data-line="502">                 __half in_patch[35 * 35 * 3];  // uint8 -&gt; normalized once</span>
+              <span class="code-line" data-line="503">                 int16_t k_off[160], row_base[256]; } conv;</span>
+              <span class="code-line highlight" data-line="506">        uint4 stem[15 * 15 * 8];                // 225 stem -&gt; 7x7 maxpool</span>
+              <span class="code-line highlight" data-line="507">    };</span>
+              <span class="code-line comment" data-line="648">    // --dump mode: also write 14x14 interior so check.py validates this kernel</span>
+              <span class="code-line highlight" data-line="649">    if (stem_dump &amp;&amp; lsy &gt;= 1 &amp;&amp; lsx &gt;= 1) *reinterpret_cast&lt;__half2*&gt;(stem_dump + idx) = h2;</span>
+            </code>
+            <aside class="code-callout" style="top:34px;width:264px" aria-label="Fused stem geometry">
+              <h4>Exact 7&times;7 tiles (8&times;8 = 56)</h4>
+              <p>Each block stages a <strong>35&times;35&times;3</strong> RGB patch once, runs MMA for <strong>15&times;15</strong> stem pixels, and writes <strong>7&times;7</strong> <code>pool0</code> with <code>uint4</code>.</p>
+            </aside>
+          </div>
+        </div>
+        <div class="takeaway"><strong>Impact</strong><p>Cuts normalize + conv1 + maxpool by 17% (29.2 &rarr; 24.4 &mu;s/img) and eliminates 243 MB of DRAM traffic per batch.</p></div>
+        <aside class="notes" hidden>Because 56 = 8 x 7 exactly, each block owns a 7x7 maxpool tile with zero partial edges. Overlaying conv staging and stem output in one 28.8 KB shared union keeps 2 blocks/SM resident on sm_75, and the --dump hook writes non-overlapping 14x14 stem interiors so check.py --layers tests the exact same fused kernel.</aside>
+      </section>
+
+      <section class="slide dense-slide" data-tier="T5" data-source="Nsight Compute / Turing (sm_75) / batch 32 / l1b0_conv1 &amp; support kernels" hidden>
+        <p class="eyebrow">T5 / 4 of 6 — Colin Rocks</p><h2>Nsight Compute: confirming the T5 wins</h2>
+        <div class="mini-grid two">
+          <div class="mini-card">
+            <span class="pill">FP16 TENSOR (l1b0_conv1): T4 &rarr; T5</span>
+            <dl class="metric-dl">
+              <dt>Kernel duration</dt><dd class="accent">1.105 &rarr; 0.369 ms (3.00x)</dd>
+              <dt>Tensor Core active cycles</dt><dd class="accent">10.18% &rarr; 31.52% (3.10x)</dd>
+              <dt>Global load requests</dt><dd class="accent">2.89M &rarr; 0.39M (7.5x fewer)</dd>
+              <dt>Global load sectors</dt><dd>21.48M &rarr; 5.26M (4.1x fewer)</dd>
+            </dl>
+          </div>
+          <div class="mini-card">
+            <span class="pill">FP32 IGEMM (l1b0_conv1): T3 &rarr; T5 2-D</span>
+            <dl class="metric-dl">
+              <dt>Kernel duration</dt><dd class="accent">3.413 &rarr; 1.417 ms (2.41x)</dd>
+              <dt>Compute (SM) throughput</dt><dd class="accent">43.07% &rarr; 70.51%</dd>
+              <dt>Achieved occupancy</dt><dd class="accent">49.98% &rarr; 71.54% (76 regs)</dd>
+              <dt>SMEM store conflicts</dt><dd>1.81M &rarr; 0.18M (10x fewer)</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="card strip-table">
+          <table aria-label="Nsight Compute before and after for T5 warp-shuffle support kernels at batch 32">
+            <thead><tr><th scope="col">Support kernel (B=32, NCU)</th><th scope="col">T0 starter</th><th scope="col">T5 warp kernel</th><th scope="col">Key NCU metric</th><th scope="col">Speedup</th></tr></thead>
+            <tbody>
+              <tr><td><code>topk_kernel</code> (1 warp/img)</td><td>999 &mu;s</td><td>8.58 &mu;s</td><td>Load sectors/req: 23.7 &rarr; 2.89</td><td>116x</td></tr>
+              <tr><td><code>fc_kernel</code> (1 warp/logit)</td><td>542 &mu;s</td><td>50.7 &mu;s</td><td>Load sectors/req: 16.5 &rarr; 1.97; occ 88.4%</td><td>10.7x</td></tr>
+              <tr><td><code>avgpool_warp_kernel</code></td><td>11.0 &mu;s</td><td>8.26 &mu;s</td><td>Achieved occ: 34.6% &rarr; 80.9%</td><td>1.33x</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="takeaway"><strong>Confirmation</strong><p>NCU confirms 3.1x Tensor activity, 70.5% FP32 SM throughput, and 10.7x–116x faster support kernels.</p></div>
+        <aside class="notes" hidden>Matched Turing (sm_75) NCU captures at batch 32 confirm each design goal. FP16 Tensor duration drops 3.00x as Tensor pipe activity triples to 31.5% and global load requests drop 7.5x. Moving FP32 IGEMM from T3's 1-D tiles to T5's 2-D 8x8 double-buffered tiles lifts SM throughput to 70.5% and occupancy to 71.5% while cutting store conflicts 10x. Support kernels shift from uncoalesced 1-thread scans to coalesced warp-shuffle reductions.</aside>
+      </section>
+
+      <section class="slide dense-slide" data-tier="T5" data-source="Course grader report / T5/src/kernels/refine.cu / T5/src/executor.cu" hidden>
+        <p class="eyebrow">T5 / 5 of 6 — Colin Rocks</p><h2>Challenge: fixing the FP16 <code>top5</code> failure</h2>
+        <div class="mini-grid two">
+          <div class="mini-card">
+            <span class="pill">1 / THE FAILURE</span>
+            <h3>T4 rejected despite 24/24 passing float tensors</h3>
+            <p>Every float tensor beat the <code>0.02</code> FP16 limit (max <code>0.0033</code>), but <code>check.py --layers</code> requires <strong>8/8 exact <code>top5</code> rows</strong>:</p>
+            <div class="challenge-quote">Grader:  top5   FAIL   exact rows 0.875 (7/8)
+img 4 ref:  #663 = 12.1342, #483 = 12.1324 (gap 0.0018)
+img 4 FP16: #483 = 12.1352, #663 = 12.1351 (swapped)</div>
+            <p style="margin-top:8px">Precision sweeps showed FP16 noise (~<code>0.02</code>) exceeds a <code>0.0018</code> gap; keeping any single stage in FP32 still swapped ~1.4% of <code>val</code>.</p>
+          </div>
+          <div class="mini-card">
+            <span class="pill">2 / THE FIX</span>
+            <h3>In-region near-tie FP32 refinement</h3>
+            <ul>
+              <li>Inside the timed pass, <code>near_tie_kernel</code> flags images whose top-6 logits are within <code>&tau; = 0.02</code> (<strong class="accent">12% of val</strong>).</li>
+              <li>Our 2-D FP32 <code>igemm-reg</code> engine recomputes only those rows and overwrites their logits + <code>top5</code>.</li>
+              <li>Outcome: <strong class="accent">both T4 (824.2) and T5 (2,385.8 img/s) graded VALID</strong> on the course Tesla T4, with <strong class="accent">3,925/3,925</strong> exact val top-5 rows.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="takeaway"><strong>Resolution</strong><p>Targeted FP32 refinement resolves unavoidable FP16 ties inside the timed window — lifting T5 to 2,385.8 img/s VALID.</p></div>
+        <aside class="notes" hidden>This resolves the open qualification problem from the end of T4. Even with FP32 accumulation inside MMA, rounding intermediate activations to FP16 adds ~0.02 logit noise — larger than debug image 4's 0.0018 gap between ranks 2 and 3. A NumPy sweep across every stage proved no single-stage FP32 change fixes all near-ties. By flagging only the ~12% of images with a top-6 gap below 0.02 and recomputing them with our fast 2-D FP32 kernel inside the timed region, both T4 and T5 passed the official course grader cleanly.</aside>
+      </section>
+
+      <section class="slide dense-slide t5-summary" data-tier="T5" data-source="Course Tesla T4 grader (run 20261215T015828Z) / g4dn.xlarge (sm_75)" hidden>
+        <p class="eyebrow">T5 / 6 of 6 — Colin Rocks</p><h2>Tier 5 official Tesla T4 result &amp; next steps</h2>
+        <div class="grid three">
+          <div class="card stat"><div class="value">2,385.8</div><h3>Course T4 FP16 img/s (VALID)</h3><p>13.3% of T4 FP16 roofline; batch 128</p></div>
+          <div class="card stat"><div class="value">2.89x</div><h3>Speedup vs valid T4 (824.2)</h3><p>137.9x vs T0 Naive; 1.70x vs T4 I5 raw</p></div>
+          <div class="card stat"><div class="value" style="font-size:40px">3,925/3,925</div><h3>Exact top-5 rows (val)</h3><p>Matches PyTorch FP32 ref; debug 8/8 PASS</p></div>
+        </div>
+        <div class="grid two validation">
+          <div class="card">
+            <span class="pill">OFFICIAL COURSE GRADER: VALID</span>
+            <p>Both qualified FP16 submissions passed every gate on the course Tesla T4 (<strong>2,385.8 img/s</strong> in T5; <strong>824.2 img/s</strong> in T4). T5 stands as Team 8's top FP16 leaderboard entry.</p>
+          </div>
+          <div class="card">
+            <span class="pill">WITH ANOTHER WEEK</span>
+            <p>Re-tune <code>TENSOR_TILE_CONFIG</code> under the T4's 70 W power cap; remove the 40 B stack spill in the fused stem; overlap FP32 refinement on a second stream.</p>
+          </div>
+        </div>
+        <div class="takeaway"><strong>Bottom line</strong><p>T5 delivers 2,385.8 img/s VALID on the course Tesla T4 — 2.89x over qualified T4 and 137.9x over T0.</p></div>
+        <aside class="notes" hidden>Official course Tesla T4 grader run 20261215T015828Z graded both qualified FP16 submissions VALID: T4 at 824.2 images/s and T5 at 2,385.8 images/s (2.89x faster than qualified T4, 1.70x faster than unrefined T4 I5 even with refinement, 137.9x over T0 Naive, and 13.3% of the T4 FP16 roofline). Because the leaderboard shows each team's top valid run per category, T5 is Team 8's displayed FP16 entry.</aside>
       </section>
       <section class="slide" data-tier="Reflection" data-source="Placeholder / content pending" hidden>
         <p class="eyebrow">Reflection / placeholder</p><h2>Challenges / Lessons learned</h2>

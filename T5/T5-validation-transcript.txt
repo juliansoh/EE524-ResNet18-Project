@@ -1,0 +1,205 @@
+=== T5 Clean-Zip Grader Validation Transcript ===
+Date: 2026-12-14T07:34:20Z
+GPU:  NVIDIA GeForce RTX 2080, 7.5
+
+--- [1] Team-8_Tier5_fp16.zip submission.json (metadata) ---
+{
+ "team": "Team-8",
+ "members": [
+  "Jasmine Soh",
+  "Colin Rocks",
+  "Julian Soh"
+ ],
+ "category": "fp16",
+ "batch": 128,
+ "tier": 5,
+ "engine_args": [
+  "--conv",
+  "tensor",
+  "--refine-tau",
+  "0.02"
+ ],
+ "notes": "T5 fp16 tensor + fused stem/maxpool + warp avgpool/topk/fc + downsample overlap + CUDA Graph + near-tie fp32 refinement",
+ "submitted_utc": "20261210T064017Z",
+ "files": {
+  "CMakeLists.txt": "4a3fdf1294f0904dbb66df59f6ce8f57db9300bb3c989294c231800f352f3eff",
+  "include/cuda_compat.h": "53d8e25d2d88ad3cb5f9ae31f1167deb39c47366219652c87f879c984104e27c",
+  "include/executor.h": "0186809fff65dd7cb456a17d3370f9d27465865f662964a4691e500f34309bac",
+
+--- [2] Team-8_Tier5_fp16.zip debug --layers ---
+NVIDIA GeForce RTX 2080 | fp16 | conv=tensor | set=debug (8 images) | batch 8 | 0 warm-up + 1 timed | median 22.69 ms | 352.6 images/s
+wrote /tmp/t5grad_fp16/out_dbg/logits.bin, /tmp/t5grad_fp16/out_dbg/top5.bin, /tmp/t5grad_fp16/out_dbg/timing.json, dump/*.bin
+running: /tmp/t5grad_fp16/build/engine --pack /tmp/rn18pack/resnet18_pack --set debug --out /tmp/t5grad_fp16/out_dbg --precision fp16 --iters 1 --warmup 0 --conv tensor --dump --batch 8 --refine-tau 0.02
+
+per-layer check on the debug set (8 images), tolerance max|err|/max|ref| <= 0.02
+  tensor       status     max|err|    max|ref|    rel err
+  input        PASS      9.737e-04   2.640e+00   3.69e-04
+  stem         PASS      2.829e-03   4.682e+00   6.04e-04
+  pool0        PASS      2.829e-03   4.682e+00   6.04e-04
+  l1b0_h       PASS      2.676e-03   2.150e+00   1.24e-03
+  l1b0_out     PASS      4.567e-03   5.063e+00   9.02e-04
+  l1b1_h       PASS      3.245e-03   2.977e+00   1.09e-03
+  l1b1_out     PASS      1.821e-02   6.572e+00   2.77e-03
+  l2b0_h       PASS      9.250e-03   2.920e+00   3.17e-03
+  l2b0_ds      PASS      9.937e-03   3.557e+00   2.79e-03
+  l2b0_out     PASS      9.494e-03   5.072e+00   1.87e-03
+  l2b1_h       PASS      8.697e-03   3.017e+00   2.88e-03
+  l2b1_out     PASS      1.191e-02   6.186e+00   1.93e-03
+  l3b0_h       PASS      8.787e-03   3.041e+00   2.89e-03
+  l3b0_ds      PASS      4.294e-03   1.464e+00   2.93e-03
+  l3b0_out     PASS      8.628e-03   4.326e+00   1.99e-03
+  l3b1_h       PASS      5.138e-03   2.424e+00   2.12e-03
+  l3b1_out     PASS      8.239e-03   3.647e+00   2.26e-03
+  l4b0_h       PASS      4.447e-03   1.867e+00   2.38e-03
+  l4b0_ds      PASS      7.176e-03   2.901e+00   2.47e-03
+  l4b0_out     PASS      7.223e-03   4.178e+00   1.73e-03
+  l4b1_h       PASS      3.867e-03   2.006e+00   1.93e-03
+  l4b1_out     PASS      3.330e-02   2.169e+01   1.54e-03
+  feat         PASS      1.006e-02   9.133e+00   1.10e-03
+  logits       PASS      1.243e-02   1.644e+01   7.56e-04
+  top5         PASS    exact rows 1.000  top-1 match 1.000
+  RESULT: PASS
+
+end-to-end check on set 'debug' (8 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 1.243e-02, mean 1.832e-03  finite: PASS
+  top-1 error vs labels                  : 12.50%  (reference 12.50%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 12.50%  (reference 12.50%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 352.6 images/s, median 22.69 ms, batch 8, fp16, NVIDIA GeForce RTX 2080
+  RESULT: PASS
+
+OVERALL: PASS
+
+--- [3] Team-8_Tier5_fp16.zip dev (batch 128, 1 warm-up + 3 timed) ---
+NVIDIA GeForce RTX 2080 | fp16 | conv=tensor | set=dev (500 images) | batch 128 | 1 warm-up + 3 timed | median 111.53 ms | 4483.1 images/s
+wrote /tmp/t5grad_fp16/out_dev/logits.bin, /tmp/t5grad_fp16/out_dev/top5.bin, /tmp/t5grad_fp16/out_dev/timing.json
+running: /tmp/t5grad_fp16/build/engine --pack /tmp/rn18pack/resnet18_pack --set dev --out /tmp/t5grad_fp16/out_dev --precision fp16 --iters 3 --warmup 1 --conv tensor --batch 128 --refine-tau 0.02
+
+end-to-end check on set 'dev' (500 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 3.384e-02, mean 2.255e-03  finite: PASS
+  top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 4483.1 images/s, median 111.53 ms, batch 128, fp16, NVIDIA GeForce RTX 2080
+  RESULT: PASS
+
+OVERALL: PASS
+
+--- [4] Team-8_Tier5_fp16.zip val (3,925 images, batch 128, 1 warm-up + 5 timed) ---
+NVIDIA GeForce RTX 2080 | fp16 | conv=tensor | set=val (3925 images) | batch 128 | 1 warm-up + 5 timed | median 880.37 ms | 4458.3 images/s
+wrote /tmp/t5grad_fp16/out_val/logits.bin, /tmp/t5grad_fp16/out_val/top5.bin, /tmp/t5grad_fp16/out_val/timing.json
+running: /tmp/t5grad_fp16/build/engine --pack /tmp/rn18pack/resnet18_pack --set val --out /tmp/t5grad_fp16/out_val --precision fp16 --iters 5 --warmup 1 --conv tensor --batch 128 --refine-tau 0.02
+
+end-to-end check on set 'val' (3925 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 4.219e-02, mean 2.260e-03  finite: PASS
+  top-1 error vs labels                  : 19.03%  (reference 19.03%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 4.03%  (reference 4.03%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 4458.3 images/s, median 880.37 ms, batch 128, fp16, NVIDIA GeForce RTX 2080
+  RESULT: PASS
+
+OVERALL: PASS
+
+--- [5] Team-8_Tier5_fp32.zip submission.json (metadata) ---
+{
+ "team": "Team-8",
+ "members": [
+  "Jasmine Soh",
+  "Colin Rocks",
+  "Julian Soh"
+ ],
+ "category": "fp32",
+ "batch": 128,
+ "tier": 5,
+ "engine_args": [
+  "--conv",
+  "igemm-reg"
+ ],
+ "notes": "T5 fp32 2-D register-tiled double-buffered igemm + warp avgpool/topk/fc + uint4 maxpool + downsample overlap + CUDA Graph",
+ "submitted_utc": "20261210T064018Z",
+ "files": {
+  "CMakeLists.txt": "4a3fdf1294f0904dbb66df59f6ce8f57db9300bb3c989294c231800f352f3eff",
+  "include/cuda_compat.h": "53d8e25d2d88ad3cb5f9ae31f1167deb39c47366219652c87f879c984104e27c",
+  "include/executor.h": "0186809fff65dd7cb456a17d3370f9d27465865f662964a4691e500f34309bac",
+  "include/kernels.h": "101bb3f60f00e2e985bb2134ab4f6f0dc14386af8bc9baf63542767a0f9b9187",
+  "include/manifest.h": "367191423606557af3050656892ead59040be5412b2db9100f46e67c3d798a37",
+
+--- [6] Team-8_Tier5_fp32.zip debug --layers ---
+NVIDIA GeForce RTX 2080 | fp32 | conv=igemm-reg | set=debug (8 images) | batch 8 | 0 warm-up + 1 timed | median 10.24 ms | 781.6 images/s
+wrote /tmp/t5grad_fp32/out_dbg/logits.bin, /tmp/t5grad_fp32/out_dbg/top5.bin, /tmp/t5grad_fp32/out_dbg/timing.json, dump/*.bin
+running: /tmp/t5grad_fp32/build/engine --pack /tmp/rn18pack/resnet18_pack --set debug --out /tmp/t5grad_fp32/out_dbg --precision fp32 --iters 1 --warmup 0 --conv igemm-reg --dump --batch 8
+
+per-layer check on the debug set (8 images), tolerance max|err|/max|ref| <= 0.001
+  tensor       status     max|err|    max|ref|    rel err
+  input        PASS      4.768e-07   2.640e+00   1.81e-07
+  stem         PASS      1.311e-06   4.682e+00   2.80e-07
+  pool0        PASS      1.311e-06   4.682e+00   2.80e-07
+  l1b0_h       PASS      1.013e-06   2.150e+00   4.71e-07
+  l1b0_out     PASS      2.384e-06   5.063e+00   4.71e-07
+  l1b1_h       PASS      1.907e-06   2.977e+00   6.41e-07
+  l1b1_out     PASS      7.987e-06   6.572e+00   1.22e-06
+  l2b0_h       PASS      4.008e-06   2.920e+00   1.37e-06
+  l2b0_ds      PASS      2.593e-06   3.557e+00   7.29e-07
+  l2b0_out     PASS      4.143e-06   5.072e+00   8.17e-07
+  l2b1_h       PASS      2.921e-06   3.017e+00   9.68e-07
+  l2b1_out     PASS      5.245e-06   6.186e+00   8.48e-07
+  l3b0_h       PASS      2.604e-06   3.041e+00   8.56e-07
+  l3b0_ds      PASS      1.565e-06   1.464e+00   1.07e-06
+  l3b0_out     PASS      4.649e-06   4.326e+00   1.07e-06
+  l3b1_h       PASS      4.530e-06   2.424e+00   1.87e-06
+  l3b1_out     PASS      6.676e-06   3.647e+00   1.83e-06
+  l4b0_h       PASS      2.638e-06   1.867e+00   1.41e-06
+  l4b0_ds      PASS      4.470e-06   2.901e+00   1.54e-06
+  l4b0_out     PASS      5.245e-06   4.178e+00   1.26e-06
+  l4b1_h       PASS      2.861e-06   2.006e+00   1.43e-06
+  l4b1_out     PASS      2.670e-05   2.169e+01   1.23e-06
+  feat         PASS      7.153e-06   9.133e+00   7.83e-07
+  logits       PASS      1.121e-05   1.644e+01   6.82e-07
+  top5         PASS    exact rows 1.000  top-1 match 1.000
+  RESULT: PASS
+
+end-to-end check on set 'debug' (8 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 1.097e-05, mean 1.785e-06  finite: PASS
+  top-1 error vs labels                  : 12.50%  (reference 12.50%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 12.50%  (reference 12.50%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 781.6 images/s, median 10.24 ms, batch 8, fp32, NVIDIA GeForce RTX 2080
+  RESULT: PASS
+
+OVERALL: PASS
+
+--- [7] Team-8_Tier5_fp32.zip dev (batch 128, 1 warm-up + 3 timed) ---
+NVIDIA GeForce RTX 2080 | fp32 | conv=igemm-reg | set=dev (500 images) | batch 128 | 1 warm-up + 3 timed | median 271.75 ms | 1839.9 images/s
+wrote /tmp/t5grad_fp32/out_dev/logits.bin, /tmp/t5grad_fp32/out_dev/top5.bin, /tmp/t5grad_fp32/out_dev/timing.json
+running: /tmp/t5grad_fp32/build/engine --pack /tmp/rn18pack/resnet18_pack --set dev --out /tmp/t5grad_fp32/out_dev --precision fp32 --iters 3 --warmup 1 --conv igemm-reg --batch 128
+
+end-to-end check on set 'dev' (500 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 2.289e-05, mean 1.585e-06  finite: PASS
+  top-1 error vs labels                  : 19.20%  (reference 19.20%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 3.20%  (reference 3.20%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 1839.9 images/s, median 271.75 ms, batch 128, fp32, NVIDIA GeForce RTX 2080
+  RESULT: PASS
+
+OVERALL: PASS
+
+--- [8] Team-8_Tier5_fp32.zip val (3,925 images, batch 128, 1 warm-up + 5 timed) ---
+NVIDIA GeForce RTX 2080 | fp32 | conv=igemm-reg | set=val (3925 images) | batch 128 | 1 warm-up + 5 timed | median 2163.09 ms | 1814.5 images/s
+wrote /tmp/t5grad_fp32/out_val/logits.bin, /tmp/t5grad_fp32/out_val/top5.bin, /tmp/t5grad_fp32/out_val/timing.json
+running: /tmp/t5grad_fp32/build/engine --pack /tmp/rn18pack/resnet18_pack --set val --out /tmp/t5grad_fp32/out_val --precision fp32 --iters 5 --warmup 1 --conv igemm-reg --batch 128
+
+end-to-end check on set 'val' (3925 images)
+  top-1 agreement with reference logits : 100.00%   (gate >= 99.5%)  PASS
+  logit error vs reference               : max 2.480e-05, mean 1.589e-06  finite: PASS
+  top-1 error vs labels                  : 19.03%  (reference 19.03%, gate within 0.5 pp)  PASS
+  top-5 error vs labels                  : 4.03%  (reference 4.03%)  PASS
+  top5.bin consistent with own logits    : 100.00% of rows  PASS
+  timing.json                            : 1814.5 images/s, median 2163.09 ms, batch 128, fp32, NVIDIA GeForce RTX 2080
+  RESULT: PASS
+
+OVERALL: PASS

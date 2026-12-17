@@ -5,6 +5,10 @@
 
 The main report calls optimization revisions "iterations." Existing artifact
 filenames and paths retain "epoch" where applicable so that they remain valid.
+Section 1.4 documents the runtime `--conv` mapping for
+T0--T4, the separate T5 executable and refinement command, and all engine
+command-line parameters. It distinguishes timed `--iters` repetitions from
+optimization revisions.
 
 ## Standalone learning guides
 

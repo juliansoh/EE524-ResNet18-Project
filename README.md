@@ -130,6 +130,95 @@ reflects the current local extraction; adjust `PACK` below if yours differs.
 Point it at the directory containing `manifest.json`, not its parent.
 Do not assume the large dataset binaries are available from a Git clone.
 
+## Execution instructions
+
+The engine includes multiple convolution implementations in one executable;
+`--conv` selects the implementation at runtime without rebuilding for each tier.
+Use the [T4 engine](T4/) for the retained T0-T4 implementations and the separate
+[T5 engine](T5/) for the final fusion and tuning changes. T5 is not a literal
+`--conv` value: its optimized Tensor path uses `--conv tensor`.
+
+The examples invoke `engine.exe` directly. Put the appropriate executable's
+directory on your command search path, using the T4 executable for T0-T4 and
+the T5 executable for T5. Replace `"PACK"` with the quoted absolute path to the
+directory containing `manifest.json`, the binary data, and `ref/`, not its
+parent. Option names are case-sensitive: use `--pack`, not `--PACK`.
+Each example below is a single command.
+
+### Tier selection
+
+| Tier / comparison | `--conv` value | Implementation |
+| --- | --- | --- |
+| T0 | `direct` | Naive direct convolution; the default. |
+| T1, iteration 1 | `im2col-tiled` | Original elementwise lowering plus tiled GEMM. |
+| T1, iteration 2 | `im2col` | Optimized lowering plus tiled GEMM. |
+| Naive im2col comparison | `im2col-naive` | Original elementwise lowering plus naive global-memory GEMM. |
+| T2 | `igemm` | Implicit GEMM. |
+| T3 | `igemm-reg` | Register-tiled implicit GEMM. |
+| T4 | `tensor` | Tensor Core convolution; requires `--precision fp16`. |
+| T5, separate executable | `tensor` | Optimized Tensor path; use FP16 and near-tie refinement as shown below. |
+
+Using the **T4 executable**, run T0-T3 in FP32 and T4 in FP16, with distinct
+output directories:
+
+```text
+engine.exe --pack "PACK" --set dev --out out/T0 --conv direct --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T1-iter1 --conv im2col-tiled --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T1-iter2 --conv im2col --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T2 --conv igemm --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T3 --conv igemm-reg --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T4 --conv tensor --precision fp16 --batch 32 --warmup 1 --iters 3
+```
+
+These select the current retained implementations, not every historical
+optimization revision or the frozen qualified T4 submission.
+
+Using the **T5 executable**, run its Tensor path with the FP32 near-tie
+refinement used for the qualified configuration:
+
+```text
+engine.exe --pack "PACK" --set val --out out/T5-tensor-refine --conv tensor --precision fp16 --batch 128 --refine-tau 0.02 --warmup 1 --iters 5
+```
+
+Use batch 32 when comparing the earlier modes. The [T5 README](T5/README.md)
+records launch failures for `im2col` and `igemm` at batch 128.
+
+### Command-line parameters
+
+Both executables accept:
+
+| Parameter | Purpose / default |
+| --- | --- |
+| `--pack DIR` | Required data-pack directory. |
+| `--conv MODE` | Convolution implementation listed above; default `direct`. |
+| `--set dev\|val\|debug` | Input split; default `dev`. |
+| `--out DIR` | Output directory; default `out`. |
+| `--batch B` | Images per batch; default 32. |
+| `--precision fp32\|fp16` | Arithmetic path; default `fp32`. Tensor mode requires `fp16`. |
+| `--warmup W` | Untimed full-set passes; default 0. |
+| `--iters N` | Timed full-set passes, with median elapsed time reported; default 1. These are execution repetitions, not optimization revisions. |
+| `--dump` | Write per-layer tensors to `OUTDIR/dump/`. The entire split must fit in one batch; use `--set debug --batch 8 --dump` for the eight-image debug set. |
+| `--print-graph` | Print the manifest graph before inference; execution still proceeds. |
+| `-h`, `--help` | Print usage and exit. |
+
+The **T5 executable only** additionally accepts:
+
+| Parameter | Purpose / default |
+| --- | --- |
+| `--refine-tau T` | Recompute near-tie images in FP32 inside the timed interval. Default 0 disables refinement; enabling it requires `--precision fp16`. |
+| `--op-times` | Write per-operation timings to `op_times.json`; disables CUDA Graph replay. |
+
+Normal T5 graph execution requires at least one warm-up pass. Each run writes
+`logits.bin` (FP32 class scores), `top5.bin` (32-bit class indices), and
+`timing.json`. Execution alone is not validation: compare outputs with the
+supplied `check.py` utility, adding `--layers` for debug tensor checks.
+These commands are usage instructions, not new measured runs.
+
 ## Build and validate
 
 ### Prerequisites

@@ -233,6 +233,96 @@ sections identify the implemented kernels, available evidence, and
 remaining validation or profiling gaps without treating missing tests
 as passing results.
 
+\subsection{Execution instructions}
+\label{sec:execution}
+The engine was structured to compile multiple convolution implementations
+into one executable, with \code{--conv} selecting the path at runtime
+rather than requiring a rebuild for each tier. The retained
+\path{T4/} engine provides the T0--T4 paths; \path{T5/} is a separate
+build containing the final fusion and tuning changes. T5 is not a
+literal \code{--conv} value: its optimized Tensor path is selected with
+\code{--conv tensor} in the T5 executable.
+
+The examples invoke \code{engine.exe} directly. Use the T4 executable
+for T0--T4 and the T5 executable for T5, with the appropriate executable
+directory on the command search path. Replace \code{PACK} in each
+command with the absolute path of the
+supplied data-pack directory containing \code{manifest.json}, the
+binary data, and \code{ref/}, not its parent directory.
+Option names are case-sensitive; the supported spelling is
+\code{--pack}, not \code{--PACK}. Each example is one command;
+long lines wrap only for display.
+
+\textbf{Tier selection.} For the T4 executable, the runtime mapping is:
+\begin{itemize}
+\item \textbf{T0:} \code{--conv direct} selects the naive direct
+convolution baseline and is the default.
+\item \textbf{T1:} \code{--conv im2col-tiled} selects original
+elementwise lowering plus tiled GEMM (iteration 1);
+\code{--conv im2col} selects optimized lowering plus tiled GEMM
+(iteration 2). The comparison mode \code{im2col-naive} uses original
+elementwise lowering and naive global-memory GEMM.
+\item \textbf{T2:} \code{--conv igemm} selects implicit GEMM.
+\item \textbf{T3:} \code{--conv igemm-reg} selects register-tiled
+implicit GEMM.
+\item \textbf{T4:} \code{--conv tensor --precision fp16} selects
+the retained Tensor Core implementation.
+\end{itemize}
+For example, the following runs T0--T3 in FP32, followed by T4
+in FP16, using distinct output directories:
+\begin{lstlisting}[language={},breakatwhitespace=true]
+engine.exe --pack "PACK" --set dev --out out/T0 --conv direct --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T1-iter1 --conv im2col-tiled --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T1-iter2 --conv im2col --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T2 --conv igemm --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T3 --conv igemm-reg --precision fp32 --batch 32 --warmup 1 --iters 3
+
+engine.exe --pack "PACK" --set dev --out out/T4 --conv tensor --precision fp16 --batch 32 --warmup 1 --iters 3
+\end{lstlisting}
+These select the current retained implementations, not every historical
+optimization revision or the frozen qualified T4 submission. To execute
+\textbf{T5} with the FP32 near-tie refinement used for its qualified
+configuration, use the T5 executable:
+\begin{lstlisting}[language={},breakatwhitespace=true]
+engine.exe --pack "PACK" --set val --out out/T5-tensor-refine --conv tensor --precision fp16 --batch 128 --refine-tau 0.02 --warmup 1 --iters 5
+\end{lstlisting}
+Use batch 32 when comparing the earlier modes; the T5 README records
+launch failures for \code{im2col} and \code{igemm} at batch 128.
+
+\textbf{Other command-line parameters.} Both executables accept:
+\begin{itemize}
+\item \code{--pack DIR}: required data-pack path.
+\item \code{--set dev|val|debug}: input split (default \code{dev}).
+\item \code{--out DIR}: output directory (default \code{out}).
+\item \code{--batch B}: images per batch (default 32).
+\item \code{--precision fp32|fp16}: arithmetic path (default
+\code{fp32}); \code{tensor} requires \code{fp16}.
+\item \code{--warmup W}: untimed full-set passes (default 0).
+\item \code{--iters N}: timed full-set passes (default 1), with
+median elapsed time reported. These are execution repetitions, not the
+optimization iterations counted in Table~\ref{tab:optimized-summary}.
+\item \code{--dump}: write per-layer tensors to \code{OUTDIR/dump/};
+the entire selected split must fit in one batch. For the eight-image
+debug split, use \code{--set debug --batch 8 --dump}.
+\item \code{--print-graph}: print the manifest graph before inference;
+this does not skip execution.
+\item \code{-h} or \code{--help}: print usage and exit.
+\end{itemize}
+The T5 executable additionally accepts \code{--refine-tau T}
+(default 0, disabled), which requires FP16 when enabled and recomputes
+near-tie images in FP32 inside the timed interval, and
+\code{--op-times}, which writes per-operation timings to
+\code{op\_times.json}. Per-operation timing disables CUDA Graph replay;
+normal T5 graph execution requires at least one warm-up pass.
+Each run writes \code{logits.bin} (FP32 scores), \code{top5.bin}
+(32-bit indices), and \code{timing.json}. Validate with \code{check.py},
+adding \code{--layers} for debug tensor checks. These commands are
+instructions, not new measured runs.
+
 \section{Tier analysis and discussion}
 Table~\ref{tab:tiers} maps each tier to the corresponding current source
 files and execution mode. Source filenames in that table are relative

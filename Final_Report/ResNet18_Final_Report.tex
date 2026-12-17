@@ -266,7 +266,8 @@ elementwise lowering and naive global-memory GEMM.
 \item \textbf{T3:} \code{--conv igemm-reg} selects register-tiled
 implicit GEMM.
 \item \textbf{T4:} \code{--conv tensor --precision fp16} selects
-the retained Tensor Core implementation.
+the retained Tensor Core implementation. Use \code{fp16}, not
+\code{fp32}, for this mode.
 \end{itemize}
 For example, the following runs T0--T3 in FP32, followed by T4
 in FP16, using distinct output directories:
@@ -1716,20 +1717,9 @@ selective FP32 refinement accounts for 28.0\% (63.1 $\mu$s/image) of
 instrumented per-op time, making it the single largest component after
 the $3\times3$ convolutions.
 
-\subsubsection{Top-5 correctness challenge and qualified results}
+\subsubsection{FP32 refinement and qualified results}
 \label{sec:t5-qualification}
-The unrefined T4 submission failed exact top-5 checking even though
-all 24 floating-point debug tensors met the 0.02 normalized-error
-limit, with a maximum reported error of 0.0033. Only seven of eight
-debug top-5 rows matched exactly. For image 4, reference classes
-663 and 483 had logits 12.1342 and 12.1324, only 0.0018 apart.
-FP16 produced 12.1351 and 12.1352, respectively, reversing their order.
-Thus, small numerical errors could pass tensor tolerances while still
-changing the required ranking. Keeping an individual stage in FP32 did
-not resolve every near-tie; approximately 1.4\% of validation rows still
-had swapped rankings in the precision sweeps.
-
-The solution is selective FP32 refinement in
+T5 uses selective FP32 refinement in
 \path{T5/src/kernels/refine.cu}, orchestrated by the executor.
 For descending top-six logits $z_1,\ldots,z_6$,
 \code{near\_tie\_kernel} flags an image when
@@ -1747,7 +1737,7 @@ both refined submissions VALID: T4 reaches 824.2 images/s and T5
 reaches 2385.8 images/s. The T5 result uses batch 128 and reports
 13.3\% of the FP16 roofline, eight of eight debug top-5 rows passing,
 and 3925/3925 exact validation top-5 rows against the PyTorch FP32
-reference. This resolves the earlier top-5 qualification failure.
+reference.
 T5 is the team's displayed FP16 leaderboard entry because the
 leaderboard retains the top valid run per team and category.
 

@@ -158,6 +158,9 @@ Each example below is a single command.
 | T4 | `tensor` | Tensor Core convolution; requires `--precision fp16`. |
 | T5, separate executable | `tensor` | Optimized Tensor path; use FP16 and near-tie refinement as shown below. |
 
+T4 Tensor mode must use `--conv tensor --precision fp16`, not
+`--precision fp32`.
+
 Using the **T4 executable**, run T0-T3 in FP32 and T4 in FP16, with distinct
 output directories:
 

@@ -1881,6 +1881,39 @@ FP32 refinement included, official T5 achieves 2385.8 images/s at
 batch 128, versus 824.2 images/s for qualified T4, a $2.89\times$
 improvement. T5 also matches all 3925 validation top-5 rows exactly.
 
+\subsection{Lessons Learned}
+\label{sec:lessons-learned}
+\textbf{What drove real performance.}
+\begin{itemize}
+\item \textbf{Progressive tiers:} each tier built directly on the
+previous tier's data layout, assumptions, and constraints. Understanding
+these dependencies was essential when extending the implementation.
+\item \textbf{Optimize time, not one counter:} higher occupancy or
+zero bank conflicts alone did not guarantee faster execution, as the
+T4 iteration-four to iteration-five comparison demonstrated.
+\item \textbf{Faster memory is not enough:} shared memory and FP16
+only paid off when paired with coalesced accesses, operand reuse, and
+low indexing cost.
+\item \textbf{Iterative profiling works:} per-operation timing and
+Nsight Compute across iterations made bottlenecks and regressions
+clear.
+\end{itemize}
+
+\textbf{Opportunities with more time.}
+The remaining optimization directions are to:
+\begin{itemize}
+\item Re-sweep per-shape \code{TENSOR\_TILE\_CONFIG} settings directly
+under the Tesla T4's 70 W power cap.
+\item Eliminate the 40-byte stack spill in the fused stem kernel.
+\item Overlap near-tie FP32 refinement asynchronously with FP16
+batches on a second stream.
+\item Explore INT8 Tensor Cores (\code{mma.sync} INT8, 130 TOPS on
+T4) and full-network autotuning.
+\end{itemize}
+These are proposed directions, not completed optimizations. The
+overall takeaway is to profile first, isolate one bottleneck per
+iteration, and validate correctness at every tier.
+
 \section{Author Contributions}
 \label{sec:contributions}
 Final completed work breakdown across Team 8:

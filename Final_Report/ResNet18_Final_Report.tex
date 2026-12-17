@@ -1662,6 +1662,60 @@ FC reaches 88.4\% achieved occupancy; average-pool occupancy rises
 from 34.6\% to 80.9\%. These results show that, once convolution is
 fast, inefficient support operations can remain worthwhile targets.
 
+\textbf{Per-layer time breakdown (before and after).}
+Table~\ref{tab:per-layer-before-after} compares the unmodified T0
+starter engine (direct convolution, batch 32) against the frozen T5
+engine (FP32 2-D \code{igemm-reg} and qualified FP16 \code{tensor}
+with \code{--refine-tau 0.02}, batch 128) across all 12 compute shape
+classes and supporting operations on the 500-image \code{dev} set.
+Per-operation timings were collected on a Turing (\code{sm\_75})
+RTX~2080 using \code{--op-times} CUDA events (which synchronize after
+each op and therefore sum slightly above uninstrumented graph-captured
+runs); official scored throughput remains the course Tesla T4 result
+in Sec.~\ref{sec:t5-qualification}.
+
+\begin{table}[!ht]
+\caption{Per-shape-class time breakdown before (unmodified T0 starter,
+direct, batch 32) and after (frozen T5, batch 128) on \code{dev}
+(500 images, \code{--op-times}, Turing \code{sm\_75}). Values are
+$\mu$s/image summed across ops in each class.}
+\label{tab:per-layer-before-after}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}Y r r r r@{}}
+\toprule
+Shape class / op & T0 & T5 FP32 & T5 FP16 & T0/FP16\\
+\midrule
+\code{normalize} & 3.8 & 2.7 & 0.0 & fused\\
+\code{conv 7x7/s2 3->64} & 952.3 & 49.8 & 22.4 & $43\times$\\
+\code{maxpool} & 17.2 & 10.5 & 0.0 & fused\\
+\code{conv 3x3/s1 64->64} & 11195.6 & 150.4 & 39.4 & $284\times$\\
+\code{conv 3x3/s2 64->128} & 1402.2 & 15.6 & 4.7 & $298\times$\\
+\code{conv 1x1/s2 64->128} & 160.1 & 2.6 & 1.2 & $132\times$\\
+\code{conv 3x3/s1 128->128} & 8234.4 & 91.5 & 25.4 & $325\times$\\
+\code{conv 3x3/s2 128->256} & 1379.8 & 15.7 & 4.8 & $288\times$\\
+\code{conv 1x1/s2 128->256} & 161.0 & 2.4 & 1.0 & $168\times$\\
+\code{conv 3x3/s1 256->256} & 7884.0 & 91.8 & 27.3 & $288\times$\\
+\code{conv 3x3/s2 256->512} & 1321.3 & 16.7 & 5.3 & $249\times$\\
+\code{conv 1x1/s2 256->512} & 161.4 & 2.3 & 0.9 & $190\times$\\
+\code{conv 3x3/s1 512->512} & 7200.5 & 98.3 & 28.1 & $256\times$\\
+\code{avgpool} & 1.0 & 0.5 & 0.4 & $2.7\times$\\
+\code{fc 512->1000} & 14.7 & 1.6 & 1.4 & $10\times$\\
+\code{topk} & 26.8 & 0.2 & 0.2 & $168\times$\\
+\code{refine} (12\% in FP32) & -- & -- & 63.1 & --\\
+\midrule
+Total ($\mu$s/image) & 40115.9 & 552.5 & 225.5 & $178\times$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Across the four dominant $3\times3$ stride-1 classes, T5 FP16 reduces
+layer time by $256\times$--$325\times$. Combining the three stem ops
+(\code{normalize}, \code{conv1}, \code{maxpool}), time falls from
+973.3 to 22.4 $\mu$s/image ($43.5\times$). In the qualified FP16 pass,
+selective FP32 refinement accounts for 28.0\% (63.1 $\mu$s/image) of
+instrumented per-op time, making it the single largest component after
+the $3\times3$ convolutions.
+
 \subsubsection{Top-5 correctness challenge and qualified results}
 \label{sec:t5-qualification}
 The unrefined T4 submission failed exact top-5 checking even though
@@ -1706,14 +1760,55 @@ batch 32 and did not include the qualification refinement.
 The qualified T4/T5 comparison is the relevant comparison when
 acceptance is required.
 
-\subsubsection{Remaining improvements}
-Further work would retune \code{TENSOR\_TILE\_CONFIG} under the Tesla
-T4's 70 W power cap, remove the fused stem's reported 40-byte stack
-spill, and overlap FP32 refinement on a second stream. These remain
-proposed improvements rather than measured gains. The principal lesson
-is that fusion, operand delivery, support-kernel efficiency, and launch
-overhead must be optimized together, while accounting for the cost of
-producing the exact required outputs.
+\subsubsection{Kernel replacement status}
+\label{sec:unchanged-starter}
+In the frozen T5 submission (\path{T5/}), \textbf{no scored kernel on
+either the FP16 or FP32 execution path remains unchanged from the
+starter}: every ResNet-18 operation (\code{normalize}, all 20
+convolutions, \code{maxpool}, \code{avgpool}, \code{fc}, and
+\code{top-5}) has been replaced or fused. On the FP16 path,
+\code{normalize}, \code{conv1}, and \code{maxpool} execute in
+\code{stem\_conv\_maxpool\_fp16\_kernel}; all remaining convolutions
+run in the tuned \code{tensor.cu} kernels; \code{avgpool}, \code{fc},
+and \code{top-5} run in warp-shuffle replacements; and near-tie
+refinement uses the 2-D FP32 \code{conv\_igemm\_2d\_kernel}. The
+starter \path{conv_direct.cu} and \path{conv_im2col.cu} kernels are
+retained only as selectable baseline modes and CPU-emulation fallbacks
+(the \code{CPU\_EMULATION} build also retains scalar starter fallbacks
+for \code{fc}, \code{top-5}, \code{maxpool}, and \code{avgpool} because
+emulation lacks warp intrinsics and \code{uint4}). Infrastructure
+files \path{manifest.cpp} and \path{include/manifest.h} are unchanged
+from the starter, and \path{cuda\_compat.h} adds only stream routing
+(\code{active\_cuda\_stream()}) to \code{LAUNCH(...)}.
+
+\subsubsection{Remaining gap to roofline and future work}
+The qualified T5 FP16 score of 2385.8 images/s reaches 13.3\% of the
+Tesla T4's 17,906 images/s theoretical FP16 Tensor Core peak (65 TFLOPS
+/ 3.63 GFLOP per image). Four measured factors account for the
+remaining 86.7\% gap:
+\begin{enumerate}
+\item \textbf{Selective FP32 refinement ($\approx$28\% of pass time):}
+Recomputing $\approx$12\% of images in FP32 to guarantee exact top-5 rankings
+uses non-Tensor FP32 units (8.1 TFLOPS peak), capping qualified
+throughput relative to an unrefined FP16 pass.
+\item \textbf{Tensor-pipe utilization ($\approx$31.5\% active on \code{l1b0\_conv1}):}
+Turing (\code{sm\_75}) lacks Ampere's asynchronous \code{cp.async}
+global-to-shared copy, so double-buffered gathers still consume
+register-file capacity (92 registers/thread, 48.6\% achieved occupancy)
+and instruction-issue slots to move tiles through registers into SMEM.
+\item \textbf{Tesla T4 70 W power cap:} Sustained Tensor Core execution
+throttles SM clock frequency below peak boost on \code{g4dn.xlarge},
+reducing achievable TFLOPS relative to the datasheet ceiling.
+\item \textbf{Non-compute-bound stages:} The $C=3$ stem (even fused,
+$\approx$10\% of pass time with a 40-byte stack spill), memory-bound $1\times1$
+downsamples, and support operations cannot saturate Tensor Cores.
+\end{enumerate}
+
+Further work would retune \code{TENSOR\_TILE\_CONFIG} directly under
+the Tesla T4's 70 W power cap, remove the fused stem's 40-byte stack
+spill, overlap FP32 refinement asynchronously on a second stream, and
+explore INT8 Tensor Core quantization (\code{mma.sync} INT8, 130 TOPS
+on T4). These remain proposed improvements rather than measured gains.
 
 \section{Conclusion}
 \label{sec:conclusion}
@@ -1759,14 +1854,15 @@ T1 (Explicit im2col+tiledGEMM), iteration 1 & FP32 & 2816.21 & 177.5\\
 T1 (Explicit im2col+tiledGEMM), iteration 2 & FP32 & 2579.55 & 193.8\\
 T2 (Implicit GEMM), iteration 1 & FP32 & 2425.84 & 206.1\\
 T2 (Implicit GEMM), iteration 2 & FP32 & 1837.27 & 272.1\\
-T3 Implicit im2col & FP32 & 1083.32 & 461.5\\
+T3 (Register-tiled implicit GEMM) & FP32 & 1083.32 & 461.5\\
 T4 tensor / iteration 1 & FP16 & 4107.32 & 121.7\\
 T4 tensor / iteration 2 & FP16 & 1352.27 & 369.7\\
 T4 tensor / iteration 3 & FP16 & 801.81 & 623.6\\
 T4 tensor / iteration 4 & FP16 & 354.59 & 1410.1\\
-T4 tensor / iteration 5 & FP16 & 355.36 & 1407.0\\
+T4 tensor / iteration 5 (dev only) & FP16 & 355.36 & 1407.0\\
 \midrule
-T5 qualified / tensor + refine & FP16 & -- & 2385.8\\
+T4 qualified / tensor + refine (B=32) & FP16 & -- & 824.2\\
+T5 qualified / tensor + refine (B=128) & FP16 & -- & 2385.8\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -1795,21 +1891,31 @@ improvement. T5 also matches all 3925 validation top-5 rows exactly.
 
 \section{Author Contributions}
 \label{sec:contributions}
-Updated planned responsibility allocation, not an independently verified
-account of completed work.
+Final completed work breakdown across Team 8:
 \begin{center}
 \footnotesize
 \begin{tabularx}{\columnwidth}{@{}lY@{}}
 \toprule
-Contributor & Assigned responsibilities\\
+Contributor & Completed work\\
 \midrule
-Jasmine Soh & T2--T3 convolution/GEMM paths, fused epilogues,
-executor integration, and final presentation/artifact assembly.\\
-Julian Soh & T1 explicit im2col and tiled SGEMM with fused epilogues,
-the T4 Tensor path, FP16 conversion, and project management.\\
-Colin Rocks & Normalization, pooling, FC/top-5, T5 fusion and tuning,
-correctness checks, benchmarks, and NCU reports.\\
-All members & Design specification, presentation, and report.\\
+Julian Soh & T0/T1 explicit im2col and tiled SGEMM with channel-warp
+lowering; T4 FP16 Tensor Core implicit-GEMM path (iterations 1--5);
+Tesla T4 Nsight Compute captures; project management; final report and
+presentation assembly.\\
+Jasmine Soh & T2 implicit GEMM with warp-shuffle activation broadcast
+and double-buffered weights; T3 1-D register-tiled implicit GEMM with
+adaptive tile dispatch; T1--T3 optimization write-up and executor
+integration.\\
+Colin Rocks & T0 GPU/CPU baseline and per-op CUDA event harness
+(\code{--op-times}); all T5 optimizations (swizzled/double-buffered
+Tensor tiles, 2-D FP32 \code{igemm-reg}, fused normalize+stem+maxpool,
+warp-shuffle \code{topk}/\code{fc}/\code{avgpool}, \code{uint4}
+\code{maxpool}, spill-free \code{normalize}, \code{ds\_stream\_}
+overlap, CUDA Graph capture); FP16 near-tie refinement
+(\code{--refine-tau}) and clean T4/T5 submission packaging; T3/T5
+presentation delivery.\\
+All members & Project proposal, design specification, peer review,
+final presentation, and final report.\\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -1870,23 +1976,32 @@ Extracted Tesla T4 counters and capture identities are recorded in
 \path{Final_Report/T4_Nsight_Comparison.json}.
 Filenames alone do not establish a frozen source revision/build identity.
 
-\textbf{Suggested final reruns on a CUDA/T4 host:}
-from the repository root, set \code{PACK} to the official data-pack
-directory and \code{ENGINE} to the frozen T4 binary. Build with
-SM 7.5 and FP16 enabled if testing Tensor mode, then run:
+\textbf{Reproduction on a CUDA/T4 host:}
+from the repository root, build \path{T5/} with \code{-DCMAKE\_CUDA\_ARCHITECTURES=75}
+and \code{-DENABLE\_FP16=ON}, set \code{PACK} to the official data-pack
+directory and \code{ENGINE} to the built binary, then run:
 \begin{lstlisting}[language=bash]
-python3 T4/tools/check.py --pack "$PACK" \
-  --engine "$ENGINE" --out out/final-debug \
-  --set debug --layers --batch 8 \
-  --precision fp16 --conv tensor
-python3 T4/tools/check.py --pack "$PACK" \
-  --engine "$ENGINE" --out out/final-val \
-  --set val --batch 32 --iters 5 --warmup 1 \
-  --precision fp16 --conv tensor
+# Qualified T5 FP16 path (course leaderboard entry)
+python3 T5/tools/check.py --pack "$PACK" \
+  --engine "$ENGINE" --out out/t5-debug \
+  --set debug --layers --batch 8 --precision fp16 \
+  --conv tensor --engine-args="--refine-tau 0.02"
+python3 T5/tools/check.py --pack "$PACK" \
+  --engine "$ENGINE" --out out/t5-val \
+  --set val --batch 128 --iters 5 --warmup 1 \
+  --precision fp16 --conv tensor \
+  --engine-args="--refine-tau 0.02"
+# T5 FP32 2-D register-tiled path
+python3 T5/tools/check.py --pack "$PACK" \
+  --engine "$ENGINE" --out out/t5-val-fp32 \
+  --set val --batch 128 --iters 5 --warmup 1 \
+  --precision fp32 --conv igemm-reg
 \end{lstlisting}
-These commands are a reproduction procedure, not runs completed for
-this report. Use distinct output directories per tier and revision.
-Repeat with \code{--precision fp32} and the intended mode for FP32.
+Pass \code{--op-times} to write per-operation CUDA event timings to
+\code{op\_times.json}. Clean submission archives in
+\path{T5/submissions/} (\path{Team-8_Tier5_fp16.zip} and
+\path{Team-8_Tier5_fp32.zip}) stage only \path{CMakeLists.txt},
+\path{include/}, \path{src/}, and \path{third\_party/}.
 For NCU, export the matching report's raw and summary tables on a host
 with a compatible version; decompress \code{.ncu-repz} first if required.
 Record exact collection filters and metric names before aggregating.

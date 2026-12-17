@@ -8,154 +8,148 @@
 \citation{proposal}
 \citation{proposal}
 \citation{spec}
-\citation{spec}
-\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces Latest recorded tier results: Tesla T4, 500-image dev set, batch 32. T0--T3 are FP32; T4 is FP16. T5 was optional; its results and epoch count remain undocumented.}}{1}{table.1}\protected@file@percent }
-\newlabel{tab:optimized-summary}{{I}{1}{Latest recorded tier results: Tesla T4, 500-image dev set, batch 32. T0--T3 are FP32; T4 is FP16. T5 was optional; its results and epoch count remain undocumented}{table.1}{}}
+\citation{design}
+\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces T0--T4: Tesla T4, 500-image dev set, batch 32; T0--T3 are FP32 and T4 is FP16. T5: qualified course Tesla T4 FP16 result, batch 128, including FP32 refinement.}}{1}{table.1}\protected@file@percent }
+\newlabel{tab:optimized-summary}{{I}{1}{T0--T4: Tesla T4, 500-image dev set, batch 32; T0--T3 are FP32 and T4 is FP16. T5: qualified course Tesla T4 FP16 result, batch 128, including FP32 refinement}{table.1}{}}
 \@writefile{toc}{\contentsline {section}{\numberline {1}Introduction}{1}{section.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {1.1}Project Roles and Responsibilities}{1}{subsection.1.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {1.2}Methods}{1}{subsection.1.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.2}Environment}{1}{subsection.1.2}\protected@file@percent }
+\citation{design}
+\citation{t1ncu}
+\citation{t4ncu}
+\citation{spec}
 \citation{spec}
 \citation{design}
-\@writefile{toc}{\contentsline {subsection}{\numberline {1.3}Tier-Specific Testing Focus}{2}{subsection.1.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {2}Tier analysis and discussion}{2}{section.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Tier 1: Explicit im2col + GEMM Tiling}{2}{subsection.2.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.1.1}Code and algorithm review}{2}{subsubsection.2.1.1}\protected@file@percent }
-\newlabel{sec:t1-code-review}{{2.1.1}{2}{Code and algorithm review}{subsubsection.2.1.1}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces Tier summary and local submission evidence. ``Packaged'' does not imply accepted submission.}}{3}{table.2}\protected@file@percent }
-\newlabel{tab:tiers}{{II}{3}{Tier summary and local submission evidence. ``Packaged'' does not imply accepted submission}{table.2}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Tier 1 lowering and GEMM progression.}}{3}{table.3}\protected@file@percent }
-\newlabel{tab:t1-epochs}{{III}{3}{Tier 1 lowering and GEMM progression}{table.3}{}}
-\newlabel{lst:t1-gemm-setup}{{1}{3}{Tiled GEMM: shared storage and output ownership}{lstlisting.1}{}}
-\@writefile{lol}{\contentsline {lstlisting}{\numberline {1}Tiled GEMM: shared storage and output ownership.}{3}{lstlisting.1}\protected@file@percent }
-\newlabel{lst:t1-gemm-compute}{{2}{3}{Tiled GEMM: cooperative weight loading and accumulation}{lstlisting.2}{}}
-\@writefile{lol}{\contentsline {lstlisting}{\numberline {2}Tiled GEMM: cooperative weight loading and accumulation.}{3}{lstlisting.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.3}Methods}{2}{subsection.1.3}\protected@file@percent }
+\newlabel{sec:methods}{{1.3}{2}{Methods}{subsection.1.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.4}Tier-Specific Testing Focus}{2}{subsection.1.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {1.5}Execution instructions}{2}{subsection.1.5}\protected@file@percent }
+\newlabel{sec:execution}{{1.5}{2}{Execution instructions}{subsection.1.5}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {2}Tier analysis and discussion}{3}{section.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Tier 1: Explicit im2col + GEMM Tiling}{3}{subsection.2.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces Tier summary and local submission evidence. ``Packaged'' does not imply accepted submission.}}{4}{table.2}\protected@file@percent }
+\newlabel{tab:tiers}{{II}{4}{Tier summary and local submission evidence. ``Packaged'' does not imply accepted submission}{table.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Tier 1 lowering and GEMM progression.}}{4}{table.3}\protected@file@percent }
+\newlabel{tab:t1-epochs}{{III}{4}{Tier 1 lowering and GEMM progression}{table.3}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.1.1}Code and algorithm review}{4}{subsubsection.2.1.1}\protected@file@percent }
+\newlabel{sec:t1-code-review}{{2.1.1}{4}{Code and algorithm review}{subsubsection.2.1.1}{}}
+\newlabel{lst:t1-gemm-setup}{{1}{4}{Tiled GEMM: shared storage and output ownership}{lstlisting.1}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {1}Tiled GEMM: shared storage and output ownership.}{4}{lstlisting.1}\protected@file@percent }
 \citation{design}
 \citation{t1ncu}
-\citation{t1ncu}
-\newlabel{lst:t1-gemm-output}{{3}{4}{Tiled GEMM: fused epilogue and final global-memory store}{lstlisting.3}{}}
-\@writefile{lol}{\contentsline {lstlisting}{\numberline {3}Tiled GEMM: fused epilogue and final global-memory store.}{4}{lstlisting.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.1.2}Performance analysis against baseline}{4}{subsubsection.2.1.2}\protected@file@percent }
-\newlabel{sec:t1-performance}{{2.1.2}{4}{Performance analysis against baseline}{subsubsection.2.1.2}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {IV}{\ignorespaces Matched NCU metrics for \texttt  {\relax \fontsize  {9}{10pt}\selectfont  l1b0\_conv1}: Tesla T4, FP32, dev set, batch 32, one iteration and no warm-up~\cite  {t1ncu}. Durations are instrumented. Except for capture conditions and lowering/combined duration, metrics describe GEMM; useful work excludes epilogue arithmetic.}}{4}{table.4}\protected@file@percent }
-\newlabel{tab:t1-epoch1-ncu}{{IV}{4}{Matched NCU metrics for \code {l1b0\_conv1}: Tesla T4, FP32, dev set, batch 32, one iteration and no warm-up~\cite {t1ncu}. Durations are instrumented. Except for capture conditions and lowering/combined duration, metrics describe GEMM; useful work excludes epilogue arithmetic}{table.4}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces T0 naive GEMM for the matched \texttt  {\relax \fontsize  {9}{10pt}\selectfont  l1b0\_conv1} launch: Tesla T4, FP32, dev, batch 32. Yellow boxes highlight the SM-throughput/ duration row (6.07\%, 119.16 ms) and DRAM throughput (0.68\%). The yellow circle identifies the measured roofline point; NCU reports approximately 1\% of FP32 peak and flags a latency issue. The supplied screenshot is preserved beneath the annotations.}}{5}{figure.1}\protected@file@percent }
-\newlabel{fig:t1-sol-naive}{{1}{5}{T0 naive GEMM for the matched \code {l1b0\_conv1} launch: Tesla T4, FP32, dev, batch 32. Yellow boxes highlight the SM-throughput/ duration row (6.07\%, 119.16 ms) and DRAM throughput (0.68\%). The yellow circle identifies the measured roofline point; NCU reports approximately 1\% of FP32 peak and flags a latency issue. The supplied screenshot is preserved beneath the annotations}{figure.1}{}}
+\newlabel{lst:t1-gemm-compute}{{2}{5}{Tiled GEMM: cooperative weight loading and accumulation}{lstlisting.2}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {2}Tiled GEMM: cooperative weight loading and accumulation.}{5}{lstlisting.2}\protected@file@percent }
+\newlabel{lst:t1-gemm-output}{{3}{5}{Tiled GEMM: fused epilogue and final global-memory store}{lstlisting.3}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {3}Tiled GEMM: fused epilogue and final global-memory store.}{5}{lstlisting.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.1.2}Performance analysis against baseline}{5}{subsubsection.2.1.2}\protected@file@percent }
+\newlabel{sec:t1-performance}{{2.1.2}{5}{Performance analysis against baseline}{subsubsection.2.1.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {IV}{\ignorespaces Matched NCU metrics for \texttt  {\relax \fontsize  {9}{10pt}\selectfont  l1b0\_conv1}: Tesla T4, FP32, dev set, batch 32, one iteration and no warm-up~\cite  {t1ncu}. Durations are instrumented. Except for capture conditions and lowering/combined duration, metrics describe GEMM; useful work excludes epilogue arithmetic.}}{5}{table.4}\protected@file@percent }
+\newlabel{tab:t1-epoch1-ncu}{{IV}{5}{Matched NCU metrics for \code {l1b0\_conv1}: Tesla T4, FP32, dev set, batch 32, one iteration and no warm-up~\cite {t1ncu}. Durations are instrumented. Except for capture conditions and lowering/combined duration, metrics describe GEMM; useful work excludes epilogue arithmetic}{table.4}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces T0 naive GEMM for the matched \texttt  {\relax \fontsize  {9}{10pt}\selectfont  l1b0\_conv1} launch: Tesla T4, FP32, dev, batch 32. Dark blue boxes highlight the SM-throughput/ duration row (6.07\%, 119.16 ms) and DRAM throughput (0.68\%). The dark blue circle identifies the measured roofline point; NCU reports approximately 1\% of FP32 peak and flags a latency issue. Screenshot colors are inverted and adjusted for a white background.}}{6}{figure.1}\protected@file@percent }
+\newlabel{fig:t1-sol-naive}{{1}{6}{T0 naive GEMM for the matched \code {l1b0\_conv1} launch: Tesla T4, FP32, dev, batch 32. Dark blue boxes highlight the SM-throughput/ duration row (6.07\%, 119.16 ms) and DRAM throughput (0.68\%). The dark blue circle identifies the measured roofline point; NCU reports approximately 1\% of FP32 peak and flags a latency issue. Screenshot colors are inverted and adjusted for a white background}{figure.1}{}}
 \citation{t1runs}
 \citation{t1runs}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces T1 iteration-one tiled GEMM for the same operation and capture conditions as Fig.~\ref {fig:t1-sol-naive}. Dark blue boxes highlight 76.48\% SM throughput, 7.55 ms duration, and 10.70\% DRAM throughput. The circled roofline point is substantially higher at similar arithmetic intensity; NCU reports 12\% of FP32 peak, not 76.48\%. NCU's high-level classification changes to balanced throughput. Screenshot colors are inverted and adjusted for a white background.}}{7}{figure.2}\protected@file@percent }
+\newlabel{fig:t1-sol-epoch1}{{2}{7}{T1 iteration-one tiled GEMM for the same operation and capture conditions as Fig.~\ref {fig:t1-sol-naive}. Dark blue boxes highlight 76.48\% SM throughput, 7.55 ms duration, and 10.70\% DRAM throughput. The circled roofline point is substantially higher at similar arithmetic intensity; NCU reports 12\% of FP32 peak, not 76.48\%. NCU's high-level classification changes to balanced throughput. Screenshot colors are inverted and adjusted for a white background}{figure.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {V}{\ignorespaces Matched T1 checker runs from the combined transcript: Tesla T4, FP32, dev500, batch 32, one warm-up and three timed passes. All three paths report overall PASS~\cite  {t1runs}.}}{7}{table.5}\protected@file@percent }
+\newlabel{tab:t1-checker-comparison}{{V}{7}{Matched T1 checker runs from the combined transcript: Tesla T4, FP32, dev500, batch 32, one warm-up and three timed passes. All three paths report overall PASS~\cite {t1runs}}{table.5}{}}
 \citation{t23runs}
-\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces T1 epoch-one tiled GEMM for the same operation and capture conditions as Fig.~\ref {fig:t1-sol-naive}. Yellow boxes highlight 76.48\% SM throughput, 7.55 ms duration, and 10.70\% DRAM throughput. The circled roofline point is substantially higher at similar arithmetic intensity; NCU reports 12\% of FP32 peak, not 76.48\%. NCU's high-level classification changes to balanced throughput. The supplied screenshot is preserved beneath the annotations.}}{6}{figure.2}\protected@file@percent }
-\newlabel{fig:t1-sol-epoch1}{{2}{6}{T1 epoch-one tiled GEMM for the same operation and capture conditions as Fig.~\ref {fig:t1-sol-naive}. Yellow boxes highlight 76.48\% SM throughput, 7.55 ms duration, and 10.70\% DRAM throughput. The circled roofline point is substantially higher at similar arithmetic intensity; NCU reports 12\% of FP32 peak, not 76.48\%. NCU's high-level classification changes to balanced throughput. The supplied screenshot is preserved beneath the annotations}{figure.2}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {V}{\ignorespaces Matched T1 checker runs from the combined transcript: Tesla T4, FP32, dev500, batch 32, one warm-up and three timed passes. All three paths report overall PASS~\cite  {t1runs}.}}{6}{table.5}\protected@file@percent }
-\newlabel{tab:t1-checker-comparison}{{V}{6}{Matched T1 checker runs from the combined transcript: Tesla T4, FP32, dev500, batch 32, one warm-up and three timed passes. All three paths report overall PASS~\cite {t1runs}}{table.5}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Supplied T1 lowering Speed of Light views on Tesla T4. (a) Epoch-one \texttt  {\relax \fontsize  {9}{10pt}\selectfont  im2col\_kernel}: 2.68 ms, 70.09\% SM throughput, 30.08\% DRAM throughput; NCU flags high compute throughput. (b) Epoch-two \texttt  {\relax \fontsize  {9}{10pt}\selectfont  im2col\_channel\_warp\_kernel}: 1.01 ms, 29.46\% SM throughput, 79.12\% DRAM throughput; NCU flags high memory throughput. Yellow boxes highlight the SM-throughput/duration and DRAM rows without modifying the original PNGs. These are lowering views, not the GEMM roofline plots in Figs.~\ref {fig:t1-sol-naive}--\ref {fig:t1-sol-epoch1}.}}{7}{figure.3}\protected@file@percent }
-\newlabel{fig:t1-lowering-sol}{{3}{7}{Supplied T1 lowering Speed of Light views on Tesla T4. (a) Epoch-one \code {im2col\_kernel}: 2.68 ms, 70.09\% SM throughput, 30.08\% DRAM throughput; NCU flags high compute throughput. (b) Epoch-two \code {im2col\_channel\_warp\_kernel}: 1.01 ms, 29.46\% SM throughput, 79.12\% DRAM throughput; NCU flags high memory throughput. Yellow boxes highlight the SM-throughput/duration and DRAM rows without modifying the original PNGs. These are lowering views, not the GEMM roofline plots in Figs.~\ref {fig:t1-sol-naive}--\ref {fig:t1-sol-epoch1}}{figure.3}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Tier 2: Implicit GEMM}{7}{subsection.2.2}\protected@file@percent }
-\newlabel{sec:t2-tier}{{2.2}{7}{Tier 2: Implicit GEMM}{subsection.2.2}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.2.1}Code and algorithm review}{7}{subsubsection.2.2.1}\protected@file@percent }
-\citation{t23runs}
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Supplied T1 lowering Speed of Light views on Tesla T4. (a) Iteration-one \texttt  {\relax \fontsize  {9}{10pt}\selectfont  im2col\_kernel}: 2.68 ms, 70.09\% SM throughput, 30.08\% DRAM throughput; NCU flags high compute throughput. (b) Iteration-two \texttt  {\relax \fontsize  {9}{10pt}\selectfont  im2col\_channel\_warp\_kernel}: 1.01 ms, 29.46\% SM throughput, 79.12\% DRAM throughput; NCU flags high memory throughput. Dark blue boxes highlight the SM-throughput/duration and DRAM rows without modifying the original PNGs. These are lowering views, not the GEMM roofline plots in Figs.~\ref {fig:t1-sol-naive}--\ref {fig:t1-sol-epoch1}.}}{8}{figure.3}\protected@file@percent }
+\newlabel{fig:t1-lowering-sol}{{3}{8}{Supplied T1 lowering Speed of Light views on Tesla T4. (a) Iteration-one \code {im2col\_kernel}: 2.68 ms, 70.09\% SM throughput, 30.08\% DRAM throughput; NCU flags high compute throughput. (b) Iteration-two \code {im2col\_channel\_warp\_kernel}: 1.01 ms, 29.46\% SM throughput, 79.12\% DRAM throughput; NCU flags high memory throughput. Dark blue boxes highlight the SM-throughput/duration and DRAM rows without modifying the original PNGs. These are lowering views, not the GEMM roofline plots in Figs.~\ref {fig:t1-sol-naive}--\ref {fig:t1-sol-epoch1}}{figure.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Tier 2: Implicit GEMM}{8}{subsection.2.2}\protected@file@percent }
+\newlabel{sec:t2-tier}{{2.2}{8}{Tier 2: Implicit GEMM}{subsection.2.2}{}}
 \citation{t23runs}
 \citation{t23runs}
-\newlabel{lst:t2-shuffle}{{4}{8}{T2: shared weight staging and register-gathered A broadcast}{lstlisting.4}{}}
-\@writefile{lol}{\contentsline {lstlisting}{\numberline {4}T2: shared weight staging and register-gathered A broadcast.}{8}{lstlisting.4}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.2.2}Performance analysis against baseline}{8}{subsubsection.2.2.2}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {VI}{\ignorespaces T1-to-T2 checker progression under the same stated device, precision, set, batch and timing protocol. All runs report overall PASS. These are normal engine timings, not NCU kernel durations.}}{8}{table.6}\protected@file@percent }
-\newlabel{tab:t2-checker}{{VI}{8}{T1-to-T2 checker progression under the same stated device, precision, set, batch and timing protocol. All runs report overall PASS. These are normal engine timings, not NCU kernel durations}{table.6}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.2.1}Code and algorithm review}{9}{subsubsection.2.2.1}\protected@file@percent }
+\newlabel{lst:t2-shuffle}{{4}{9}{T2: shared weight staging and register-gathered A broadcast}{lstlisting.4}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {4}T2: shared weight staging and register-gathered A broadcast.}{9}{lstlisting.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.2.2}Performance analysis against baseline}{9}{subsubsection.2.2.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {VI}{\ignorespaces T1-to-T2 checker progression under the same stated device, precision, set, batch and timing protocol. All runs report overall PASS. These are normal engine timings, not NCU kernel durations.}}{9}{table.6}\protected@file@percent }
+\newlabel{tab:t2-checker}{{VI}{9}{T1-to-T2 checker progression under the same stated device, precision, set, batch and timing protocol. All runs report overall PASS. These are normal engine timings, not NCU kernel durations}{table.6}{}}
 \citation{t23runs}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}Tier 3: Register Tiling}{9}{subsection.2.3}\protected@file@percent }
-\newlabel{sec:t3-tier}{{2.3}{9}{Tier 3: Register Tiling}{subsection.2.3}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.3.1}Code and algorithm review}{9}{subsubsection.2.3.1}\protected@file@percent }
-\newlabel{lst:t3-k4-core}{{5}{9}{T3: one weight register feeds several output-pixel totals}{lstlisting.5}{}}
-\@writefile{lol}{\contentsline {lstlisting}{\numberline {5}T3: one weight register feeds several output-pixel totals.}{9}{lstlisting.5}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {VII}{\ignorespaces T3 K4 shape configurations and static selection order. Block-count thresholds are initial heuristics, not measured occupancy.}}{9}{table.7}\protected@file@percent }
-\newlabel{tab:t3-tiles}{{VII}{9}{T3 K4 shape configurations and static selection order. Block-count thresholds are initial heuristics, not measured occupancy}{table.7}{}}
-\newlabel{lst:t3-grid}{{6}{9}{T3: pixel tiles move to grid x; channel tiles use grid y}{lstlisting.6}{}}
-\@writefile{lol}{\contentsline {lstlisting}{\numberline {6}T3: pixel tiles move to grid x; channel tiles use grid y.}{9}{lstlisting.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.3.2}Performance analysis against baseline}{9}{subsubsection.2.3.2}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {VIII}{\ignorespaces T2-to-T3 normal engine comparison. Both saved checker runs report overall PASS; these are not per-kernel NCU timings.}}{9}{table.8}\protected@file@percent }
-\newlabel{tab:t3-checker}{{VIII}{9}{T2-to-T3 normal engine comparison. Both saved checker runs report overall PASS; these are not per-kernel NCU timings}{table.8}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces T2 iteration-two Speed of Light and roofline view. Dark blue boxes highlight 93.68\% SM throughput, 5.58 ms duration, and 2.87\% DRAM throughput; the circle marks the measured roofline point. NCU reports 17\% of FP32 peak.}}{10}{figure.4}\protected@file@percent }
+\newlabel{fig:t2-iteration2-roofline}{{4}{10}{T2 iteration-two Speed of Light and roofline view. Dark blue boxes highlight 93.68\% SM throughput, 5.58 ms duration, and 2.87\% DRAM throughput; the circle marks the measured roofline point. NCU reports 17\% of FP32 peak}{figure.4}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces T2 iteration-two memory workload analysis. The highlighted Bank Conflicts column shows 24,721 shared-load and 531,895 shared-store conflicts, for 556,616 total. These remained unresolved and warrant future investigation.}}{10}{figure.5}\protected@file@percent }
+\newlabel{fig:t2-iteration2-memory}{{5}{10}{T2 iteration-two memory workload analysis. The highlighted Bank Conflicts column shows 24,721 shared-load and 531,895 shared-store conflicts, for 556,616 total. These remained unresolved and warrant future investigation}{figure.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}Tier 3: Register Tiling}{10}{subsection.2.3}\protected@file@percent }
+\newlabel{sec:t3-tier}{{2.3}{10}{Tier 3: Register Tiling}{subsection.2.3}{}}
+\citation{t23runs}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.3.1}Code and algorithm review}{11}{subsubsection.2.3.1}\protected@file@percent }
+\newlabel{lst:t3-k4-core}{{5}{11}{T3: one weight register feeds several output-pixel totals}{lstlisting.5}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {5}T3: one weight register feeds several output-pixel totals.}{11}{lstlisting.5}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {VII}{\ignorespaces T3 K4 shape configurations and static selection order. Block-count thresholds are initial heuristics, not measured occupancy.}}{11}{table.7}\protected@file@percent }
+\newlabel{tab:t3-tiles}{{VII}{11}{T3 K4 shape configurations and static selection order. Block-count thresholds are initial heuristics, not measured occupancy}{table.7}{}}
+\newlabel{lst:t3-grid}{{6}{11}{T3: pixel tiles move to grid x; channel tiles use grid y}{lstlisting.6}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {6}T3: pixel tiles move to grid x; channel tiles use grid y.}{11}{lstlisting.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.3.2}Performance analysis against baseline}{11}{subsubsection.2.3.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {VIII}{\ignorespaces T2-to-T3 normal engine comparison. Both saved checker runs report overall PASS; these are not per-kernel NCU timings.}}{11}{table.8}\protected@file@percent }
+\newlabel{tab:t3-checker}{{VIII}{11}{T2-to-T3 normal engine comparison. Both saved checker runs report overall PASS; these are not per-kernel NCU timings}{table.8}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces T3 register-tiled Speed of Light and roofline view. Dark blue boxes highlight 43.02\% SM throughput, 3.75 ms duration, and 4.24\% DRAM throughput; the circle marks the measured point. NCU reports 24\% of FP32 peak and flags a latency issue.}}{12}{figure.6}\protected@file@percent }
+\newlabel{fig:t3-roofline}{{6}{12}{T3 register-tiled Speed of Light and roofline view. Dark blue boxes highlight 43.02\% SM throughput, 3.75 ms duration, and 4.24\% DRAM throughput; the circle marks the measured point. NCU reports 24\% of FP32 peak and flags a latency issue}{figure.6}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {7}{\ignorespaces T3 memory workload analysis. Dark blue boxes identify 1,806,336 shared-store bank conflicts and NCU's 26.23\% estimated speedup warning. Shared-load bank conflicts are zero; the store conflicts remained unresolved.}}{12}{figure.7}\protected@file@percent }
+\newlabel{fig:t3-memory}{{7}{12}{T3 memory workload analysis. Dark blue boxes identify 1,806,336 shared-store bank conflicts and NCU's 26.23\% estimated speedup warning. Shared-load bank conflicts are zero; the store conflicts remained unresolved}{figure.7}{}}
 \citation{t1ncu}
 \citation{t4ncu}
 \citation{t1ncu}
 \citation{t4ncu}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}Tier 4: Tensor Cores}{10}{subsection.2.4}\protected@file@percent }
-\newlabel{sec:t4-tier}{{2.4}{10}{Tier 4: Tensor Cores}{subsection.2.4}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {IX}{\ignorespaces Tier 4 kernel progression across all five epochs.}}{10}{table.9}\protected@file@percent }
-\newlabel{tab:t4-epochs}{{IX}{10}{Tier 4 kernel progression across all five epochs}{table.9}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.4.1}Code and algorithm review}{10}{subsubsection.2.4.1}\protected@file@percent }
-\newlabel{sec:t4-code-review}{{2.4.1}{10}{Code and algorithm review}{subsubsection.2.4.1}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.4.2}Performance analysis}{10}{subsubsection.2.4.2}\protected@file@percent }
-\newlabel{sec:t4-performance}{{2.4.2}{10}{Performance analysis}{subsubsection.2.4.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}Tier 4: Tensor Cores}{13}{subsection.2.4}\protected@file@percent }
+\newlabel{sec:t4-tier}{{2.4}{13}{Tier 4: Tensor Cores}{subsection.2.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {IX}{\ignorespaces Tier 4 kernel progression across all five iterations.}}{13}{table.9}\protected@file@percent }
+\newlabel{tab:t4-epochs}{{IX}{13}{Tier 4 kernel progression across all five iterations}{table.9}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.4.1}Code and algorithm review}{13}{subsubsection.2.4.1}\protected@file@percent }
+\newlabel{sec:t4-code-review}{{2.4.1}{13}{Code and algorithm review}{subsubsection.2.4.1}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.4.2}Performance analysis}{13}{subsubsection.2.4.2}\protected@file@percent }
+\newlabel{sec:t4-performance}{{2.4.2}{13}{Performance analysis}{subsubsection.2.4.2}{}}
 \citation{t4ncu}
 \citation{t4runs}
-\@writefile{lot}{\contentsline {table}{\numberline {X}{\ignorespaces Extracted representative \texttt  {\relax \fontsize  {9}{10pt}\selectfont  l1b0\_conv1} metrics against the batch-matched T0 naive explicit baseline: Tesla T4, dev, batch 32, one iteration, no warm-up~\cite  {t1ncu,t4ncu}. T0 is FP32; epochs 1--5 use FP16 operands/FP32 accumulation. T0 phase time sums lowering and GEMM; its other metrics describe GEMM only. Tensor phase time is its single convolution launch. Useful work is $2MNK_d$ and excludes epilogue arithmetic. Pipeline percentages are not roofline attainment.}}{11}{table.10}\protected@file@percent }
-\newlabel{tab:t4-ncu}{{X}{11}{Extracted representative \code {l1b0\_conv1} metrics against the batch-matched T0 naive explicit baseline: Tesla T4, dev, batch 32, one iteration, no warm-up~\cite {t1ncu,t4ncu}. T0 is FP32; epochs 1--5 use FP16 operands/FP32 accumulation. T0 phase time sums lowering and GEMM; its other metrics describe GEMM only. Tensor phase time is its single convolution launch. Useful work is $2MNK_d$ and excludes epilogue arithmetic. Pipeline percentages are not roofline attainment}{table.10}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {XI}{\ignorespaces First-batch Tensor convolution timing and shared-memory bank conflicts. Durations exclude support kernels and inter-kernel gaps; they are not end-to-end inference timings~\cite  {t4ncu}.}}{11}{table.11}\protected@file@percent }
-\newlabel{tab:t4-conflicts}{{XI}{11}{First-batch Tensor convolution timing and shared-memory bank conflicts. Durations exclude support kernels and inter-kernel gaps; they are not end-to-end inference timings~\cite {t4ncu}}{table.11}{}}
 \citation{t4runs}
-\citation{repo}
-\@writefile{lot}{\contentsline {table}{\numberline {XII}{\ignorespaces Checker snapshots against the naive explicit baseline: Tesla T4, dev500, batch 32, one warm-up and three timed passes. Every row reports overall dev PASS; precision differs between baseline and Tensor epochs~\cite  {t4runs}.}}{12}{table.12}\protected@file@percent }
-\newlabel{tab:t4-checker}{{XII}{12}{Checker snapshots against the naive explicit baseline: Tesla T4, dev500, batch 32, one warm-up and three timed passes. Every row reports overall dev PASS; precision differs between baseline and Tensor epochs~\cite {t4runs}}{table.12}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.5}Tier 5: Optional Advanced Optimizations}{12}{subsection.2.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {3}Test Configurations and Measurement Methods}{12}{section.3}\protected@file@percent }
-\newlabel{sec:methods}{{3}{12}{Test Configurations and Measurement Methods}{section.3}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Workload and Notation}{12}{subsection.3.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Recorded Environment and Timing Boundary}{12}{subsection.3.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Correctness and Final Qualification}{12}{subsection.3.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {4}Kernel Code Review: Design, Structure, and Iterations}{13}{section.4}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}T0: Direct Convolution and Naive Explicit Baseline}{13}{subsection.4.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}T1: Explicit im2col and Shared-Memory GEMM}{13}{subsection.4.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}T2: Implicit Gather, Warp Reuse, and Double-Buffered Weights}{13}{subsection.4.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}T3: K4 Register-Tiled Implicit GEMM}{14}{subsection.4.4}\protected@file@percent }
-\newlabel{sec:t3}{{4.4}{14}{T3: K4 Register-Tiled Implicit GEMM}{subsection.4.4}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}T4: FP16 Tensor-Core Implicit GEMM}{14}{subsection.4.5}\protected@file@percent }
-\newlabel{sec:t4}{{4.5}{14}{T4: FP16 Tensor-Core Implicit GEMM}{subsection.4.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {X}{\ignorespaces Extracted representative \texttt  {\relax \fontsize  {9}{10pt}\selectfont  l1b0\_conv1} metrics against the batch-matched T0 naive explicit baseline: Tesla T4, dev, batch 32, one iteration, no warm-up~\cite  {t1ncu,t4ncu}. T0 is FP32; iterations 1--5 use FP16 operands/FP32 accumulation. T0 phase time sums lowering and GEMM; its other metrics describe GEMM only. Tensor phase time is its single convolution launch. Useful work is $2MNK_d$ and excludes epilogue arithmetic. Pipeline percentages are not roofline attainment.}}{14}{table.10}\protected@file@percent }
+\newlabel{tab:t4-ncu}{{X}{14}{Extracted representative \code {l1b0\_conv1} metrics against the batch-matched T0 naive explicit baseline: Tesla T4, dev, batch 32, one iteration, no warm-up~\cite {t1ncu,t4ncu}. T0 is FP32; iterations 1--5 use FP16 operands/FP32 accumulation. T0 phase time sums lowering and GEMM; its other metrics describe GEMM only. Tensor phase time is its single convolution launch. Useful work is $2MNK_d$ and excludes epilogue arithmetic. Pipeline percentages are not roofline attainment}{table.10}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {XI}{\ignorespaces First-batch Tensor convolution timing and shared-memory bank conflicts. Durations exclude support kernels and inter-kernel gaps; they are not end-to-end inference timings~\cite  {t4ncu}.}}{14}{table.11}\protected@file@percent }
+\newlabel{tab:t4-conflicts}{{XI}{14}{First-batch Tensor convolution timing and shared-memory bank conflicts. Durations exclude support kernels and inter-kernel gaps; they are not end-to-end inference timings~\cite {t4ncu}}{table.11}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {XII}{\ignorespaces Checker snapshots against the naive explicit baseline: Tesla T4, dev500, batch 32, one warm-up and three timed passes. Every row reports overall dev PASS; precision differs between baseline and Tensor iterations~\cite  {t4runs}.}}{14}{table.12}\protected@file@percent }
+\newlabel{tab:t4-checker}{{XII}{14}{Checker snapshots against the naive explicit baseline: Tesla T4, dev500, batch 32, one warm-up and three timed passes. Every row reports overall dev PASS; precision differs between baseline and Tensor iterations~\cite {t4runs}}{table.12}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.5}Tier 5: Optional Advanced Optimizations}{15}{subsection.2.5}\protected@file@percent }
+\newlabel{sec:t5-tier}{{2.5}{15}{Tier 5: Optional Advanced Optimizations}{subsection.2.5}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.5.1}Code and algorithm review}{15}{subsubsection.2.5.1}\protected@file@percent }
+\newlabel{lst:t5-swizzle}{{7}{15}{T5 shared-memory chunk mapping}{lstlisting.7}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {7}T5 shared-memory chunk mapping.}{15}{lstlisting.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.5.2}Profiling and performance analysis}{15}{subsubsection.2.5.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {XIII}{\ignorespaces Representative T5 convolution comparisons at batch 32. Durations are NCU-instrumented kernel times.}}{15}{table.13}\protected@file@percent }
+\newlabel{tab:t5-conv-ncu}{{XIII}{15}{Representative T5 convolution comparisons at batch 32. Durations are NCU-instrumented kernel times}{table.13}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {XIV}{\ignorespaces Batch-32 support-kernel NCU durations. The baseline is the T0 starter implementation, not the complete T4 engine.}}{16}{table.14}\protected@file@percent }
+\newlabel{tab:t5-support-ncu}{{XIV}{16}{Batch-32 support-kernel NCU durations. The baseline is the T0 starter implementation, not the complete T4 engine}{table.14}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {XV}{\ignorespaces Per-shape-class time breakdown before (unmodified T0 starter, direct, batch 32) and after (frozen T5, batch 128) on \texttt  {\relax \fontsize  {9}{10pt}\selectfont  dev} (500 images, \texttt  {\relax \fontsize  {9}{10pt}\selectfont  --op-times}, Turing \texttt  {\relax \fontsize  {9}{10pt}\selectfont  sm\_75}). Values are $\mu $s/image summed across ops in each class.}}{16}{table.15}\protected@file@percent }
+\newlabel{tab:per-layer-before-after}{{XV}{16}{Per-shape-class time breakdown before (unmodified T0 starter, direct, batch 32) and after (frozen T5, batch 128) on \code {dev} (500 images, \code {--op-times}, Turing \code {sm\_75}). Values are $\mu $s/image summed across ops in each class}{table.15}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.5.3}FP32 refinement and qualified results}{16}{subsubsection.2.5.3}\protected@file@percent }
+\newlabel{sec:t5-qualification}{{2.5.3}{16}{FP32 refinement and qualified results}{subsubsection.2.5.3}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.5.4}Kernel replacement status}{16}{subsubsection.2.5.4}\protected@file@percent }
+\newlabel{sec:unchanged-starter}{{2.5.4}{16}{Kernel replacement status}{subsubsection.2.5.4}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {2.5.5}Remaining gap to roofline and future work}{16}{subsubsection.2.5.5}\protected@file@percent }
 \citation{design}
 \citation{t0runs}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}Remaining Kernels: Normalization, Pooling, FC, and Top-5}{15}{subsection.4.6}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {XIII}{\ignorespaces Tesla T4 dev snapshots: 500 images, batch 32, one warm-up, three timed passes. All listed transcripts report dev PASS.}}{15}{table.13}\protected@file@percent }
-\newlabel{tab:throughput}{{XIII}{15}{Tesla T4 dev snapshots: 500 images, batch 32, one warm-up, three timed passes. All listed transcripts report dev PASS}{table.13}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {5}Performance Results and Tier Progression}{15}{section.5}\protected@file@percent }
-\newlabel{sec:results}{{5}{15}{Performance Results and Tier Progression}{section.5}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {5.1}Recorded Development-Set Results}{15}{subsection.5.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {5.2}Before/After Layer Timing and Memory}{15}{subsection.5.2}\protected@file@percent }
-\citation{design}
-\@writefile{lot}{\contentsline {table}{\numberline {XIV}{\ignorespaces Required matched layer-level comparison; no measurements are invented. Repeat for all 11 convolution classes and remaining kernels.}}{16}{table.14}\protected@file@percent }
-\newlabel{tab:layer-placeholder}{{XIV}{16}{Required matched layer-level comparison; no measurements are invented. Repeat for all 11 convolution classes and remaining kernels}{table.14}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {6}Detailed Nsight Compute Analysis}{16}{section.6}\protected@file@percent }
-\newlabel{sec:ncu}{{6}{16}{Detailed Nsight Compute Analysis}{section.6}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.1}Available Artifacts and Interpretation Limits}{16}{subsection.6.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.2}Baseline Findings That Guided T1--T3}{16}{subsection.6.2}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {XV}{\ignorespaces Previously documented NCU baseline, RTX 2080, batch 32~\cite  {design}. Not a new profile export.}}{16}{table.15}\protected@file@percent }
-\newlabel{tab:baseline-ncu}{{XV}{16}{Previously documented NCU baseline, RTX 2080, batch 32~\cite {design}. Not a new profile export}{table.15}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.3}T4 Iterations and Profile-Guided Changes}{16}{subsection.6.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.4}Metrics, Optimization Decisions, and Confirmation}{16}{subsection.6.4}\protected@file@percent }
-\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Placeholder for additional baseline/T1/T2/T3 profiling figures. The documented baseline values are already shown in Table~\ref {tab:baseline-ncu}.}}{17}{figure.4}\protected@file@percent }
-\newlabel{fig:ncu-fp32}{{4}{17}{Placeholder for additional baseline/T1/T2/T3 profiling figures. The documented baseline values are already shown in Table~\ref {tab:baseline-ncu}}{figure.4}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces Placeholder for verified final T4 profiling screenshots or plots. Directly extracted epoch results appear in Table~\ref {tab:t4-ncu}.}}{17}{figure.5}\protected@file@percent }
-\newlabel{fig:ncu-tensor}{{5}{17}{Placeholder for verified final T4 profiling screenshots or plots. Directly extracted epoch results appear in Table~\ref {tab:t4-ncu}}{figure.5}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces Placeholder for additional precision-appropriate, measured per-tier/per-kernel rooflines.}}{17}{figure.6}\protected@file@percent }
-\newlabel{fig:roofline}{{6}{17}{Placeholder for additional precision-appropriate, measured per-tier/per-kernel rooflines}{figure.6}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {6.5}Arithmetic Intensity and Roofline}{17}{subsection.6.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {7}Discussion: Challenges, Outcomes, and Remaining Work}{17}{section.7}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {7.1}Challenges Encountered and Their Status}{17}{subsection.7.1}\protected@file@percent }
-\citation{proposal}
-\@writefile{toc}{\contentsline {subsection}{\numberline {7.2}Design-Specification Commitments Versus Delivered Code}{18}{subsection.7.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {7.3}Priority Improvements}{18}{subsection.7.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {8}Author Contributions}{18}{section.8}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {9}Conclusion}{18}{section.9}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{Appendix\nobreakspace  A: Evidence Index and Reproduction}{18}{appendix.Appendix.A}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}Conclusion}{17}{section.3}\protected@file@percent }
+\newlabel{sec:conclusion}{{3}{17}{Conclusion}{section.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Recorded Development-Set Results}{17}{subsection.3.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Lessons Learned}{17}{subsection.3.2}\protected@file@percent }
+\newlabel{sec:lessons-learned}{{3.2}{17}{Lessons Learned}{subsection.3.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {XVI}{\ignorespaces Tesla T4 results. T0--T4: 500-image dev snapshots, batch 32, one warm-up, three timed passes; all report dev PASS. T5: official qualified FP16 result, batch 128, including FP32 refinement; status VALID. Its median time was not reported.}}{17}{table.16}\protected@file@percent }
+\newlabel{tab:throughput}{{XVI}{17}{Tesla T4 results. T0--T4: 500-image dev snapshots, batch 32, one warm-up, three timed passes; all report dev PASS. T5: official qualified FP16 result, batch 128, including FP32 refinement; status VALID. Its median time was not reported}{table.16}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {4}Author Contributions}{17}{section.4}\protected@file@percent }
+\newlabel{sec:contributions}{{4}{17}{Author Contributions}{section.4}{}}
+\@writefile{toc}{\contentsline {section}{Appendix\nobreakspace  A: Evidence Index and Reproduction}{19}{appendix.Appendix.A}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{Appendix\nobreakspace  B: Supplied Cross-Tier Speed of Light Views}{20}{appendix.Appendix.B}\protected@file@percent }
 \newlabel{app:sol-duration}{{B}{20}{}{appendix.Appendix.B}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {7}{\ignorespaces T1: explicit im2col with tiled GEMM. Highlighted duration: \textbf  {7.57 ms} for the shown GEMM launch; separate lowering is excluded.}}{20}{figure.7}\protected@file@percent }
-\newlabel{fig:sol-tier1-duration}{{7}{20}{T1: explicit im2col with tiled GEMM. Highlighted duration: \textbf {7.57 ms} for the shown GEMM launch; separate lowering is excluded}{figure.7}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {8}{\ignorespaces T2: implicit GEMM with input-patch gathering inside the convolution kernel. Highlighted duration: \textbf  {5.58 ms}.}}{20}{figure.8}\protected@file@percent }
-\newlabel{fig:sol-tier2-duration}{{8}{20}{T2: implicit GEMM with input-patch gathering inside the convolution kernel. Highlighted duration: \textbf {5.58 ms}}{figure.8}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {9}{\ignorespaces T3: register-tiled implicit GEMM. Highlighted duration: \textbf  {3.75 ms}.}}{20}{figure.9}\protected@file@percent }
-\newlabel{fig:sol-tier3-duration}{{9}{20}{T3: register-tiled implicit GEMM. Highlighted duration: \textbf {3.75 ms}}{figure.9}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {10}{\ignorespaces T4 epoch 1: direct-gather Tensor Core convolution. Highlighted duration: \textbf  {13.27 ms}; the first Tensor version is slower than the shown T3 launch.}}{20}{figure.10}\protected@file@percent }
-\newlabel{fig:sol-tier4-epoch1-duration}{{10}{20}{T4 epoch 1: direct-gather Tensor Core convolution. Highlighted duration: \textbf {13.27 ms}; the first Tensor version is slower than the shown T3 launch}{figure.10}{}}
-\@writefile{lof}{\contentsline {figure}{\numberline {11}{\ignorespaces T4 epoch 4: shared-memory-staged and tuned Tensor Core convolution. Highlighted duration: \textbf  {1.04 ms}, down from the shown epoch-one duration of 13.27 ms.}}{20}{figure.11}\protected@file@percent }
-\newlabel{fig:sol-tier4-epoch4-duration}{{11}{20}{T4 epoch 4: shared-memory-staged and tuned Tensor Core convolution. Highlighted duration: \textbf {1.04 ms}, down from the shown epoch-one duration of 13.27 ms}{figure.11}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {8}{\ignorespaces T1: explicit im2col with tiled GEMM. Highlighted duration: \textbf  {7.57 ms} for the shown GEMM launch; separate lowering is excluded.}}{20}{figure.8}\protected@file@percent }
+\newlabel{fig:sol-tier1-duration}{{8}{20}{T1: explicit im2col with tiled GEMM. Highlighted duration: \textbf {7.57 ms} for the shown GEMM launch; separate lowering is excluded}{figure.8}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {9}{\ignorespaces T2: implicit GEMM with input-patch gathering inside the convolution kernel. Highlighted duration: \textbf  {5.58 ms}.}}{20}{figure.9}\protected@file@percent }
+\newlabel{fig:sol-tier2-duration}{{9}{20}{T2: implicit GEMM with input-patch gathering inside the convolution kernel. Highlighted duration: \textbf {5.58 ms}}{figure.9}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {10}{\ignorespaces T3: register-tiled implicit GEMM. Highlighted duration: \textbf  {3.75 ms}.}}{20}{figure.10}\protected@file@percent }
+\newlabel{fig:sol-tier3-duration}{{10}{20}{T3: register-tiled implicit GEMM. Highlighted duration: \textbf {3.75 ms}}{figure.10}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {11}{\ignorespaces T4 iteration 1: direct-gather Tensor Core convolution. Highlighted duration: \textbf  {13.27 ms}; the first Tensor version is slower than the shown T3 launch.}}{20}{figure.11}\protected@file@percent }
+\newlabel{fig:sol-tier4-epoch1-duration}{{11}{20}{T4 iteration 1: direct-gather Tensor Core convolution. Highlighted duration: \textbf {13.27 ms}; the first Tensor version is slower than the shown T3 launch}{figure.11}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {12}{\ignorespaces T4 iteration 4: shared-memory-staged and tuned Tensor Core convolution. Highlighted duration: \textbf  {1.04 ms}, down from the shown iteration-one duration of 13.27 ms.}}{20}{figure.12}\protected@file@percent }
+\newlabel{fig:sol-tier4-epoch4-duration}{{12}{20}{T4 iteration 4: shared-memory-staged and tuned Tensor Core convolution. Highlighted duration: \textbf {1.04 ms}, down from the shown iteration-one duration of 13.27 ms}{figure.12}{}}
 \bibcite{proposal}{1}
 \bibcite{repo}{2}
 \bibcite{spec}{3}
@@ -167,5 +161,5 @@
 \bibcite{t23runs}{9}
 \bibcite{t4runs}{10}
 \bibcite{t4ncu}{11}
-\@writefile{toc}{\contentsline {section}{References}{21}{figure.11}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{References}{21}{figure.12}\protected@file@percent }
 \gdef \@abspage@last{21}

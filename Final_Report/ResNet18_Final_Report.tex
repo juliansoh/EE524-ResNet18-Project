@@ -148,7 +148,41 @@ undertaken if time permitted~\cite{proposal,spec}.} fusion and tuning.
 The design specification, presentation content and delivery, and final
 report were shared responsibilities.
 
+\subsection{Environment}
+Development work was conducted in the following environments:
+\begin{itemize}
+\item AWS virtual machines with NVIDIA Turing GPUs.
+\item Microsoft Azure virtual machines with NVIDIA Tesla T4 (Turing)
+GPUs.\footnote{Machine specifications for the NCasT4\_v3 series:
+\url{https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/gpu-accelerated/ncast4v3-series?tabs=sizebasic}.}
+\item NVIDIA GeForce RTX 2080 (Turing, 8 GB GDDR6), Intel Xeon Gold
+6246 CPU at 3.30 GHz, and WSL2. The GPU has 46 SMs, 448 GB/s memory
+bandwidth, and 4 MB L2 cache; the recorded NVIDIA driver version was
+617.42~\cite{design}.
+\end{itemize}
+
+Performance data for T1--T4 were collected on the Microsoft Azure Tesla T4 VM,
+while T5 development performance data were collected on the RTX 2080.
+The official qualified T5 result reported separately was measured on
+the course Tesla T4 grading system and may therefore differ from the
+development performance metrics reported in this report.
+
+The software environment and supporting tools included:
+\begin{itemize}
+\item \textbf{Toolchain:} CUDA 13.4
+(\code{nvcc V13.4.92}), GCC 16.2, and CMake 4.4~\cite{design}.
+\item \textbf{Build configuration:} C++17/CUDA C++17, Release builds,
+and \code{CMAKE\_CUDA\_ARCHITECTURES=75} for Turing
+(\code{sm\_75}); FP16 support was enabled for the Tensor Core path.
+\item \textbf{Validation:} Python with NumPy for the supplied
+\code{check.py} utility and reference-data comparisons.
+\item \textbf{Profiling:} NVIDIA Nsight Compute for kernel analysis,
+CUDA events for GPU timing, and NVIDIA's Python Report Interface
+2026.4.0 for offline profile-counter extraction~\cite{t1ncu,t4ncu}.
+\end{itemize}
+
 \subsection{Methods}
+\label{sec:methods}
 Testing for each tier began by running \code{check.py}\footnote{%
 \code{check.py} is the Python validation utility supplied with the
 project. It could launch the engine and compare its outputs against the
@@ -357,7 +391,7 @@ T3 & \path{conv_igemm_reg.cu}; \code{igemm-reg}
 & \path{T3/submissions/Team-8_Tier3.zip}: tier 3, FP32, batch 32, historical \code{--conv igemm}; see Sec.~\ref{sec:t3-tier}.\\
 T4 & \path{tensor.cu}; \code{tensor} with \code{--precision fp16}
 & Implicit gather, fragment-major shared staging, FP16 MMA with FP32 accumulators, specialized aligned $3\times3$ path.
-& Implementation and dev transcripts exist. The ZIP in \path{T4/submissions/} declares \emph{tier 1}, not tier 4. A later T4 run with FP32 refinement is officially VALID at 824.2 images/s; see Sec.~\ref{sec:t5-qualification}.\\
+& Implementation and dev transcripts exist. \path{T4/submissions/}\\
 T5 & \path{tensor.cu}, \path{conv_igemm_reg.cu}, \path{refine.cu},
 \path{fc_topk.cu}, \path{pool.cu}, \path{normalize.cu};
 \code{tensor} with \code{--refine-tau 0.02}
@@ -373,7 +407,7 @@ with 3925/3925 exact validation top-5 rows.\\
 Two optimization iterations were carried out for Tier 1, as summarized in
 Table~\ref{tab:t1-epochs}. These focused on explicit im2col lowering and
 shared-memory GEMM tiling. Each iteration followed the
-testing and profiling procedure described in Section~1.2: correctness
+testing and profiling procedure described in Section~\ref{sec:methods}: correctness
 was checked against the development set, and Nsight Compute reports
 were reviewed to evaluate execution time, memory behavior, and remaining
 bottlenecks.
@@ -1859,28 +1893,6 @@ T5 qualified / tensor + refine (B=128) & FP16 & -- & 2385.8\\
 \end{tabularx}
 \end{table}
 
-Within the T1 combined transcript, tiled GEMM improves the naive explicit
-path by about $10.3\times$ (28828.35/2816.21), and channel-warp
-lowering improves the tiled-elementwise snapshot by about $1.09\times$
-(2816.21/2579.55). Across the recorded T4 iterations, direct gather to
-iteration 5 improves throughput by about $11.6\times$ (1407.0/121.7).
-These ratios describe those snapshots; they do not isolate every
-individual source change.
-
-A later five-pass conflict-focused run reported 1391.2 images/s.
-The current \path{T4/out/dev/timing.json}
-contains another three-pass snapshot, 1402.0 images/s rounded from
-1401.9965, median 356.6343 ms. That JSON alone does not establish a
-checker PASS or identify a source revision, so it is not substituted
-for the iteration-5 checked transcript. The 1410.1 images/s peak snapshot
-is not proof that iteration 4 is consistently faster than iteration 5.
-
-These historical batch-32 development snapshots are separate from the
-qualified results in Sec.~\ref{sec:t5-qualification}. With targeted
-FP32 refinement included, official T5 achieves 2385.8 images/s at
-batch 128, versus 824.2 images/s for qualified T4, a $2.89\times$
-improvement. T5 also matches all 3925 validation top-5 rows exactly.
-
 \subsection{Lessons Learned}
 \label{sec:lessons-learned}
 \textbf{What drove real performance.}
@@ -1948,7 +1960,9 @@ final presentation, and final report.\\
 \clearpage
 \appendices
 \section{Evidence Index and Reproduction}
-All paths below are repository-relative unless stated otherwise.
+All paths below are relative to the repository at
+\url{https://github.com/juliansoh/EE524-ResNet18-Project}
+unless stated otherwise.
 
 \textbf{T5 implementation and qualification:}
 \path{T5/src/kernels/tensor.cu},

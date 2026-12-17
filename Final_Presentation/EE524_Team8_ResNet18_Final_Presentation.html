@@ -1306,8 +1306,31 @@ The FP32 naive explicit baseline takes 28828.35 ms. Its ratio to I5 is 81.12x, c
 Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consistency and finite logits; label errors are 19.20%/3.20%. Absolute max/mean logit errors are 0.03382/0.002545, not normalized per-layer error gates. The strict normalized FP16 layer limit of 0.02 still fails due to accumulated precision drift. FP32 accumulation cannot reverse FP16 input/intermediate rounding. Full 3925-image validation, final qualification and acceptance are not established. Resolve the layer drift, freeze the code and repeat full validation before claiming qualification.</aside>
       </section>
 
+      <section class="slide dense-slide" data-tier="T5" data-source="Per-op CUDA event timing &amp; Nsight Compute (Turing sm_75)" hidden>
+        <p class="eyebrow">T5 / 1 of 4 — Colin Rocks</p><h2>Tier 5: targeting the biggest bottlenecks first</h2>
+        <div class="grid three">
+          <div class="card step" style="height:auto;min-height:260px">
+            <span class="pill">1 / TENSOR DELIVERY</span>
+            <h3>Starved Tensor Cores</h3>
+            <p>NCU showed ~10% Tensor activity, half-used 32B sectors, and repeated SMEM weight reads — convs are still &gt;80% of runtime.</p>
+          </div>
+          <div class="card step" style="height:auto;min-height:260px">
+            <span class="pill">2 / STEM &amp; FP32</span>
+            <h3>DRAM traffic &amp; 1-D reuse</h3>
+            <p>Unfused stem round-tripped 243 MB/batch through DRAM; T3 FP32 sat at 43% SM with 1.8M store conflicts.</p>
+          </div>
+          <div class="card step" style="height:auto;min-height:260px">
+            <span class="pill">3 / SMALL OPS &amp; LAUNCHES</span>
+            <h3>Hidden tail overhead</h3>
+            <p>Once conv gets fast, naive <code>topk</code>/<code>fc</code>/<code>avgpool</code> and 700+ launches/pass show up — cheap wins via warp shuffles and CUDA Graphs.</p>
+          </div>
+        </div>
+        <div class="takeaway"><strong>Prioritization</strong><p>Attack the largest runtime share first (Tensor delivery &amp; stem traffic), then eliminate small-kernel and launch overhead.</p></div>
+        <aside class="notes" hidden>High-level framing for T5: after T4, per-op CUDA event timing and Nsight Compute pointed to three clear tiers of bang-for-the-buck work. First, convolutions still dominated runtime while Tensor Cores sat at ~10% activity due to uncoalesced loads and redundant SMEM reads. Second, the unfused normalize + conv1 + maxpool stem moved 243 MB per 128-image batch through DRAM, and FP32 igemm-reg (needed for both the FP32 path and near-tie refinement) still had T3's 1.8M store conflicts. Third, once conv dropped to ~0.2 ms/img, naive starter support kernels and 700+ kernel launches became cheap, isolated wins via warp shuffles, ds_stream_ L2 sharing, and CUDA Graphs.</aside>
+      </section>
+
       <section class="slide dense-slide" data-tier="T5" data-source="T4/src/kernels/tensor.cu -&gt; T5/src/kernels/tensor.cu" hidden>
-        <p class="eyebrow">T5 / 1 of 3 — Colin Rocks</p><h2>Code diff: Tensor gather &amp; MMA (T4 &rarr; T5)</h2>
+        <p class="eyebrow">T5 / 2 of 4 — Colin Rocks</p><h2>Code diff: Tensor gather &amp; MMA (T4 &rarr; T5)</h2>
         <div class="code-panels">
           <div class="card code-panel">
             <h3>BEFORE / T4/src/kernels/tensor.cu<span>Scalar half loads (~16/32 B/sector) + repeated w_tile reads</span></h3>
@@ -1340,7 +1363,7 @@ Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consi
       </section>
 
       <section class="slide dense-slide" data-tier="T5" data-source="T4/src/executor.cu -&gt; T5/src/kernels/tensor.cu" hidden>
-        <p class="eyebrow">T5 / 2 of 3 — Colin Rocks</p><h2>Code diff: unfused stem &rarr; fused SMEM union</h2>
+        <p class="eyebrow">T5 / 3 of 4 — Colin Rocks</p><h2>Code diff: unfused stem &rarr; fused SMEM union</h2>
         <div class="code-panels">
           <div class="card code-panel">
             <h3>BEFORE / T4/src/executor.cu<span>3 launches round-trip 243 MB of input + stem through DRAM (B=128)</span></h3>
@@ -1375,7 +1398,7 @@ Every iteration reports overall dev PASS, 100% top-1 agreement, 100% top-5 consi
       </section>
 
       <section class="slide dense-slide t5-summary" data-tier="T5" data-source="Course Tesla T4 grader (run 20261215T015828Z) &amp; Nsight Compute (Turing sm_75, batch 32)" hidden>
-        <p class="eyebrow">T5 / 3 of 3 — Colin Rocks</p><h2>Tier 5 results: Nsight Compute &amp; course Tesla T4</h2>
+        <p class="eyebrow">T5 / 4 of 4 — Colin Rocks</p><h2>Tier 5 results: Nsight Compute &amp; course Tesla T4</h2>
         <div class="grid three">
           <div class="card stat" style="padding:14px 18px"><div class="value" style="font-size:38px">2,385.8</div><h3>Course T4 FP16 img/s</h3><p>2.89x vs T4 (824.2); 137.9x vs T0; 13.3% roofline</p></div>
           <div class="card stat" style="padding:14px 18px"><div class="value" style="font-size:38px">3.00x</div><h3>FP16 Tensor (l1b0_conv1)</h3><p>1.105 &rarr; 0.369 ms; Tensor active 10.2% &rarr; 31.5%</p></div>

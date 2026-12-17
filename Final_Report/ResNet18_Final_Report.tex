@@ -1697,11 +1697,11 @@ Tesla T4's 17,906 images/s theoretical FP16 Tensor Core peak (65 TFLOPS
 / 3.63 GFLOP per image). Four measured factors account for the
 remaining 86.7\% gap:
 \begin{enumerate}
-\item \textbf{Selective FP32 refinement (~28\% of pass time):}
-Recomputing ~12\% of images in FP32 to guarantee exact top-5 rankings
+\item \textbf{Selective FP32 refinement ($\approx$28\% of pass time):}
+Recomputing $\approx$12\% of images in FP32 to guarantee exact top-5 rankings
 uses non-Tensor FP32 units (8.1 TFLOPS peak), capping qualified
 throughput relative to an unrefined FP16 pass.
-\item \textbf{Tensor-pipe utilization (~31.5\% active on \code{l1b0\_conv1}):}
+\item \textbf{Tensor-pipe utilization ($\approx$31.5\% active on \code{l1b0\_conv1}):}
 Turing (\code{sm\_75}) lacks Ampere's asynchronous \code{cp.async}
 global-to-shared copy, so double-buffered gathers still consume
 register-file capacity (92 registers/thread, 48.6\% achieved occupancy)
@@ -1710,7 +1710,7 @@ and instruction-issue slots to move tiles through registers into SMEM.
 throttles SM clock frequency below peak boost on \code{g4dn.xlarge},
 reducing achievable TFLOPS relative to the datasheet ceiling.
 \item \textbf{Non-compute-bound stages:} The $C=3$ stem (even fused,
-~10\% of pass time with a 40-byte stack spill), memory-bound $1\times1$
+$\approx$10\% of pass time with a 40-byte stack spill), memory-bound $1\times1$
 downsamples, and support operations cannot saturate Tensor Cores.
 \end{enumerate}
 

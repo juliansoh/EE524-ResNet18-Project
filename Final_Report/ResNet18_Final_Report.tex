@@ -239,7 +239,10 @@ The engine was structured to compile multiple convolution implementations
 into one executable, with \code{--conv} selecting the path at runtime
 rather than requiring a rebuild for each tier. The retained
 \path{T4/} engine provides the T0--T4 paths; \path{T5/} is a separate
-build containing the final fusion and tuning changes. T5 is not a
+build containing the final fusion and tuning changes.\footnote{T5 was
+kept as a standalone executable because it was an optional tier, and
+at the time of writing and development the team was unsure whether
+it could be completed in time.} T5 is not a
 literal \code{--conv} value: its optimized Tensor path is selected with
 \code{--conv tensor} in the T5 executable.
 
@@ -284,8 +287,7 @@ engine.exe --pack "PACK" --set dev --out out/T3 --conv igemm-reg --precision fp3
 
 engine.exe --pack "PACK" --set dev --out out/T4 --conv tensor --precision fp16 --batch 32 --warmup 1 --iters 3
 \end{lstlisting}
-These select the current retained implementations, not every historical
-optimization revision or the frozen qualified T4 submission. To execute
+To execute
 \textbf{T5} with the FP32 near-tie refinement used for its qualified
 configuration, use the T5 executable:
 \begin{lstlisting}[language={},breakatwhitespace=true]

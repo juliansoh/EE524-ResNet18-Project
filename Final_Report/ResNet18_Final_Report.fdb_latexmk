@@ -1,5 +1,5 @@
 # Fdb version 4
-["pdflatex"] 1797536518.81697 "ResNet18_Final_Report.tex" "ResNet18_Final_Report.pdf" "ResNet18_Final_Report" 1797536519.67946 0
+["pdflatex"] 1797536851.46396 "ResNet18_Final_Report.tex" "ResNet18_Final_Report.pdf" "ResNet18_Final_Report" 1797536852.35581 0
   "/usr/local/texlive/2025/texmf-dist/fonts/enc/dvips/base/8r.enc" 1165713224 4850 80dc9bab7f31fb78a000ccfed0e27cab ""
   "/usr/local/texlive/2025/texmf-dist/fonts/map/fontname/texfonts.map" 1577235249 3524 cb3e574dea2d1052e39280babc910dc8 ""
   "/usr/local/texlive/2025/texmf-dist/fonts/tfm/adobe/courier/pcrb8r.tfm" 1136768653 1292 3059476c50a24578715759f22652f3d0 ""
@@ -139,9 +139,9 @@
   "/usr/local/texlive/2025/texmf-var/fonts/map/pdftex/updmap/pdftex.map" 1757903869 5467155 19efa205003f9ecad95fbbaa6ff24da1 ""
   "/usr/local/texlive/2025/texmf-var/web2c/pdftex/pdflatex.fmt" 1741450574 3345740 46b66fdb0378f7bf5921b5eabf1762b8 ""
   "/usr/local/texlive/2025/texmf.cnf" 1741450484 577 418a7058ec8e006d8704f60ecd22c938 ""
-  "ResNet18_Final_Report.aux" 1797536519.58316 24912 410d7ce6b30a950b8b2b3d5c295e539c "pdflatex"
-  "ResNet18_Final_Report.out" 1797536519.58466 6431 20edc690d98a3b077bd9f254855cc005 "pdflatex"
-  "ResNet18_Final_Report.tex" 1797536515.93686 104620 af7096fbd6a9771409c33114b20a5c93 ""
+  "ResNet18_Final_Report.aux" 1797536852.26099 24912 e54753babb85986e917756e5afb9268c "pdflatex"
+  "ResNet18_Final_Report.out" 1797536852.26282 6431 20edc690d98a3b077bd9f254855cc005 "pdflatex"
+  "ResNet18_Final_Report.tex" 1797536847.6025 104771 2bf87b5cafee17774acc5eab1dff4356 ""
   "figures/light/t0-speed-of-light.png" 1797447365.23931 239417 a76b4eec9c401c86b34a290ce2e53d66 ""
   "figures/light/t1-epoch1-lowering-speed-of-light.png" 1797447365.43608 484038 eb3093861566cd783005a99a75e47fff ""
   "figures/light/t1-epoch1-speed-of-light.png" 1797447365.57651 250580 0a5b56bbcb9505ab42f4624d6ae37c91 ""
